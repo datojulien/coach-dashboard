@@ -1,0 +1,494 @@
+import {
+  categories, counts, currentWeek, distance, duration, exerciseHistory, formatDay, inMonth, inWeek,
+  labels, latestProgrammes, localDay, monthsBetween, monthTitle, name, splitOf,
+  weeksBetween, weeksOfMonth, weekTitle, whatsappSummary, zone,
+} from "./model.mjs";
+
+const endpoint = "https://lqbvvpfvpxwmjzjdefhf.supabase.co/functions/v1/coach-portal";
+const $ = (id) => document.getElementById(id);
+const storageKey = "training-room-session-v2";
+const verifierKey = "training-room-pkce-v1";
+const redirect = new URL("./", location.href).href;
+let session = null;
+let data = null;
+let tab = "tracker";
+let filter = "all";
+let month = "";
+let exercise = "";
+let activeLoad;
+let generation = 0;
+let lastCheck = 0;
+
+const safe = (input) => String(input ?? "").replace(/[&<>"']/g, (character) =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]);
+const icon = (id) => `<svg aria-hidden="true"><use href="icons.svg#${id}"/></svg>`;
+const stamp = (date) => date
+  ? new Intl.DateTimeFormat("en-GB", { timeZone: zone, dateStyle: "medium", timeStyle: "short" }).format(new Date(date))
+  : null;
+
+function stored(key) {
+  try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
+}
+function store(key, value) {
+  try {
+    if (value == null) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(value));
+  } catch { /* The active tab can still authenticate if storage is unavailable. */ }
+}
+function saveSession(next) {
+  session = next;
+  store(storageKey, next);
+}
+function clear(message = "") {
+  generation++;
+  saveSession(null);
+  store(verifierKey, null);
+  data = null;
+  activeLoad = null;
+  lastCheck = 0;
+  tab = "tracker";
+  filter = "all";
+  month = "";
+  exercise = "";
+  $("content").replaceChildren();
+  $("detail-body").replaceChildren();
+  $("detail-title").textContent = $("detail-date").textContent = "";
+  $("summary-text").value = $("callback-copy").value = $("callback").value = $("email").value = "";
+  $("callback-copy").hidden = true;
+  $("link-help").open = false;
+  $("notice").textContent = $("sync-state").textContent = $("refresh-state").textContent = "";
+  for (const id of ["detail", "summary-dialog"]) if ($(id).open) $(id).close();
+  $("app").hidden = $("signout").hidden = true;
+  $("login").hidden = false;
+  $("login-message").textContent = message;
+}
+
+async function request(action, body = {}, token = session?.access_token) {
+  const response = await fetch(endpoint, {
+    method: "POST", headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) },
+    body: JSON.stringify({ action, ...body }), cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer",
+  });
+  const json = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = new Error(json.error || "Could not reach Training Room. Try again.");
+    error.status = response.status;
+    throw error;
+  }
+  return json;
+}
+
+async function api(action, body) {
+  const previous = session;
+  const active = generation;
+  try {
+    return await request(action, body);
+  } catch (error) {
+    if (error.status !== 401 || !previous?.refresh_token || active !== generation) throw error;
+    const refresh = async () => {
+      if (active !== generation) throw error;
+      const newer = stored(storageKey) ?? session;
+      if (newer?.access_token !== previous.access_token) session = newer;
+      if (session?.access_token === previous.access_token) {
+        const next = await request("refresh", { refresh_token: previous.refresh_token }, null);
+        if (active !== generation) throw error;
+        saveSession(next);
+      }
+      return request(action, body);
+    };
+    return navigator.locks ? navigator.locks.request(storageKey, refresh) : refresh();
+  }
+}
+
+function freshSync() {
+  const { hevy, apple, apple_latest_record: received } = data.sync || {};
+  const olderThan = (timestamp, hours) => timestamp && Date.now() - Date.parse(timestamp) > hours * 3600000;
+  const hevyText = hevy ? "Hevy " + stamp(hevy) + (olderThan(hevy, 1) ? " (stale)" : "") : "Hevy sync time unavailable";
+  const appleText = apple ? "Apple Watch " + stamp(apple) + (olderThan(apple, 36) ? " (stale)" : "")
+    : received ? "Apple Watch record received " + stamp(received) + (olderThan(received, 36) ? " (over 36 hours ago)" : "")
+    : "Apple Watch receipt time unavailable";
+  $("sync-state").textContent = hevyText + " · " + appleText;
+  $("refresh-state").textContent = "Page refreshed " + stamp(data.fetched_at) + " MYT";
+}
+async function load() {
+  if (!session) return false;
+  if (activeLoad) return activeLoad;
+  const active = generation;
+  $("refresh").disabled = true;
+  lastCheck = Date.now();
+  const operation = (async () => {
+    try {
+      const result = await api("dashboard");
+      if (active !== generation) return false;
+      data = result;
+      if (!month) month = localDay(new Date()).slice(0, 7);
+      if (data.role !== "owner" && tab === "manage") tab = "tracker";
+      document.querySelector('[data-tab="manage"]').hidden = data.role !== "owner";
+      $("login").hidden = true;
+      $("app").hidden = $("signout").hidden = false;
+      $("notice").textContent = "";
+      freshSync();
+      render();
+      return true;
+    } catch (error) {
+      if (active !== generation) return false;
+      if (error.status === 401 || error.status === 403) clear(error.message);
+      else if (data) $("notice").textContent = "Refresh failed. Showing the last data loaded in this tab.";
+      else $("login-message").textContent = "Training Room couldn’t connect. Reload this page to try again.";
+      return false;
+    } finally {
+      if (active === generation) {
+        $("refresh").disabled = false;
+        activeLoad = null;
+      }
+    }
+  })();
+  activeLoad = operation;
+  return operation;
+}
+
+function workoutRow(workout) {
+  const { id, title, category, review, date, duration_s } = workout;
+  const status = category === "coach"
+    ? `<span class="tag ${review?.reviewed ? "" : "pending"}">${review?.reviewed ? "Reviewed" : "To review"}</span>` : "";
+  return `<button class="workout" data-id="${safe(id)}">
+    <span class="bubble ${category}">${icon(category)}</span>
+    <span class="wtext"><strong>${safe(name(title))}</strong>
+      <small>${formatDay(localDay(date))} · ${labels[category]}${duration_s == null ? "" : " · " + safe(duration(duration_s))}</small></span>
+    ${status}<span class="chev">${icon("arrow")}</span></button>`;
+}
+
+function tracker() {
+  const now = currentWeek();
+  const today = localDay(new Date());
+  const weekly = data.sessions.filter((s) => inWeek(s, now));
+  const byCategory = counts(weekly);
+  const coveredMonths = monthsBetween(data.history_start, today).reverse();
+  if (!coveredMonths.includes(month)) month = coveredMonths[0];
+  const monthly = data.sessions.filter((s) => inMonth(s, month));
+  const weeks = weeksOfMonth(month, today).reverse();
+  return `<section class="week-summary">
+    <div class="week-summary-head"><div><h2>This week</h2><p>${weekTitle(now)}</p></div>
+      <p class="week-total"><strong>${weekly.length}</strong> ${weekly.length === 1 ? "workout" : "workouts"}</p></div>
+    <dl class="week-counts">${categories.map((k) =>
+      `<div><dt class="${k}">${icon(k)}${labels[k]}</dt><dd>${byCategory[k]}</dd></div>`).join("")}</dl>
+  </section>
+  <section aria-labelledby="history">
+    <div class="history-head"><h2 id="history">Workout history</h2><span class="muted">${monthly.length} ${monthly.length === 1 ? "workout" : "workouts"}</span></div>
+    <div class="toolbar"><select id="month" aria-label="Choose month">${coveredMonths.map((m) =>
+      `<option value="${m}" ${m === month ? "selected" : ""}>${monthTitle(m)}</option>`).join("")}</select>
+      <button id="copy" class="action">Copy summary</button></div>
+    <div class="filters" aria-label="Workout category">${["all", ...categories].map((k) =>
+      `<button data-filter="${k}" aria-pressed="${k === filter}">${labels[k] || "All"}</button>`).join("")}</div>
+    ${weeks.map((week) => {
+      const list = monthly.filter((s) => inWeek(s, week) && (filter === "all" || s.category === filter));
+      return `<section class="panel week"><div class="week-head"><h3>${weekTitle(week)}</h3>
+        <span class="muted">${list.length} ${list.length === 1 ? "workout" : "workouts"}</span></div>
+        ${list.length ? list.map(workoutRow).join("") : '<p class="empty">No workouts recorded.</p>'}</section>`;
+    }).join("")}
+  </section>`;
+}
+
+function setBars(periods) {
+  const max = Math.max(1, ...periods.map(({ sessions }) => sessions.length));
+  return `<div class="bars">${periods.map(({ title, short, sessions }) => {
+    const c = counts(sessions);
+    const label = `${title}, ${c.coach} coach, ${c.independent} independent, ${c.cardio} cardio`;
+    let bottom = 100;
+    const segments = categories.map((k) => {
+      const height = 100 * c[k] / max;
+      bottom -= height;
+      return height ? `<rect class="${k}" x="0" y="${bottom}" width="20" height="${height}"/>` : "";
+    }).join("");
+    return `<div class="bar-col" aria-label="${safe(label)}" role="img"><span class="bar-total">${sessions.length}</span>
+      <svg class="chart" aria-hidden="true" viewBox="0 0 20 100" preserveAspectRatio="none">${segments}</svg>
+      <small>${short}</small></div>`;
+  }).join("")}</div>
+  <ul class="legend">${categories.map((k) => `<li class="${k}">${labels[k]}</li>`).join("")}</ul>`;
+}
+function programmePanel() {
+  return `<section class="panel"><h3>Training programmes</h3><ul class="programmes">
+  ${latestProgrammes(data.routines || [], data.sessions).map(({ split, routine, workout }) =>
+    `<li><strong>${split[0].toUpperCase() + split.slice(1)}</strong><div>${routine ? safe(name(routine.title)) : "No assignment recorded"}</div>
+    ${routine ? `<small>${workout ? "Completed " + formatDay(localDay(workout.date)) + " · " + (workout.review?.reviewed ? "Reviewed" : "Awaiting review") : "Assigned · Awaiting completion"}</small>` : ""}
+    ${workout ? "<small>Next assignment unconfirmed</small>" : ""}</li>`).join("")}</ul></section>`;
+}
+function progress() {
+  const sessions = data.sessions;
+  const today = localDay(new Date());
+  const weeks = weeksBetween(data.history_start, today);
+  const weekly = weeks.slice(-8).map((w) => ({
+    title: weekTitle(w), short: formatDay(w, { day: "numeric" }), sessions: sessions.filter((s) => inWeek(s, w)),
+  }));
+  const monthly = monthsBetween(data.history_start, today).slice(-6).map((m) => ({
+    title: monthTitle(m), short: formatDay(m + "-01", { month: "short" }), sessions: sessions.filter((s) => inMonth(s, m)),
+  }));
+  const exercises = exerciseHistory(sessions);
+  if (!exercises.has(exercise)) exercise = [...exercises.keys()][0];
+  const history = exercises.get(exercise)?.entries || [];
+  const estimates = history.flatMap((entry) => entry.estimate == null ? [] : [entry.estimate]);
+  const last = history.at(-1);
+  const byCategory = counts(sessions);
+  const splits = { push: 0, pull: 0, legs: 0, other: 0 };
+  for (const s of sessions) if (s.category === "coach") splits[splitOf(s.title) || "other"]++;
+  const cardio = sessions.filter((s) => s.category === "cardio");
+  const measured = cardio.filter((s) => s.duration_s != null);
+  const active = weeks.filter((w) => sessions.some((s) => inWeek(s, w))).length;
+  return `<div class="section-head"><h2>Progress</h2><p>Since ${formatDay(data.history_start, { day: "numeric", month: "long", year: "numeric" })} · Malaysia time</p></div>
+    <section class="panel"><h3>Training frequency</h3><p class="muted">Trained in ${active} of ${weeks.length} weeks, including this week.</p>
+      <h4>Last ${weekly.length} weeks</h4>${setBars(weekly)}
+      <h4>Last ${monthly.length} months</h4>${setBars(monthly)}</section>
+    <section class="panel"><h3>Training mix</h3><dl class="metrics">
+      ${categories.map((k) => `<div><dt>${labels[k]}</dt><dd>${byCategory[k]}</dd></div>`).join("")}</dl>
+      <h4>Coach sessions by split</h4><dl class="metrics splits">${Object.entries(splits).map(([k, v]) =>
+        `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl></section>
+    ${programmePanel()}
+    <section class="panel"><h3>Exercise progression</h3>${last ? `
+      <label for="exercise">Exercise</label><select id="exercise">${[...exercises].sort((a, b) => a[1].name.localeCompare(b[1].name))
+        .map(([k, v]) => `<option value="${safe(k)}" ${k === exercise ? "selected" : ""}>${safe(v.name)}</option>`).join("")}</select>
+      <dl class="metrics"><div><dt>Latest top set</dt><dd>${last.kg} kg × ${last.reps}</dd></div>
+      <div><dt>Best estimated 1RM</dt><dd>${estimates.length ? Math.round(Math.max(...estimates)) + " kg" : "Unavailable"}</dd></div></dl>
+      <table><thead><tr><th scope="col">Date</th><th scope="col">Top set</th><th scope="col">Est. 1RM</th></tr></thead><tbody>
+      ${history.slice(-8).reverse().map((e) => `<tr><td>${formatDay(localDay(e.date))}</td><td>${e.kg} kg × ${e.reps}</td><td>
+        ${e.estimate == null ? "—" : Math.round(e.estimate) + " kg"}</td></tr>`).join("")}</tbody></table>
+      <p class="notice">The top set is the heaviest logged set. Estimated 1RM uses the Epley formula on sets of up to 10 reps, excluding warm-ups.</p>` :
+        '<p class="empty">No weighted working sets are available.</p>'}</section>
+    <section class="panel"><h3>Cardio</h3><dl class="metrics"><div><dt>Sessions</dt><dd>${cardio.length}</dd></div>
+      <div><dt>Logged duration</dt><dd>${measured.length ? safe(duration(measured.reduce((sum, s) => sum + s.duration_s, 0))) : "Unavailable"}</dd></div>
+      </dl><p class="notice">Duration recorded for ${measured.length} of ${cardio.length} sessions.</p></section>`;
+}
+
+function reviewPanel() {
+  const workouts = data.sessions.filter((s) => s.category === "coach");
+  const section = (heading, list, empty) => `<section class="panel"><h3>${heading} <span class="muted">· ${list.length}</span></h3>
+    ${list.length ? list.map(workoutRow).join("") : `<p class="empty">${empty}</p>`}</section>`;
+  return `<div class="section-head"><h2>Coach review</h2></div>
+    ${section("Awaiting review", workouts.filter((s) => !s.review?.reviewed), "No workouts awaiting review.")}
+    ${section("Reviewed", workouts.filter((s) => s.review?.reviewed), "No reviewed workouts yet.")}`;
+}
+
+function manage() {
+  const row = (routine, approved) => `<div class="manage-row"><div><strong>${safe(name(routine.title))}</strong>
+    ${routine.date ? `<small>Completed ${formatDay(localDay(routine.date))}</small>` : ""}</div>
+    <button class="action" data-routine="${safe(routine.routine_id)}" data-enable="${!approved}">${approved ? "Remove" : "Approve"}</button></div>`;
+  return `<div class="section-head"><h2>Manage</h2></div>
+    <section class="panel"><h3>Coach access</h3><form id="member-form"><label for="coach-email">Coach’s email</label>
+      <input id="coach-email" type="email" required autocomplete="off" maxlength="254" placeholder="coach@example.com">
+      <button class="primary">Grant access</button></form>
+      <p class="notice">Your coach can request a sign-in link after you grant access. Share the Training Room address with them directly.</p>
+      ${data.members.map((m) => `<div class="manage-row"><strong>${safe(m.email)}</strong>
+        <button class="action ${m.enabled ? "danger" : ""}" data-member="${safe(m.email)}" data-enable="${!m.enabled}">
+          ${m.enabled ? "Revoke" : "Restore"}</button></div>`).join("")}</section>
+    <section class="panel"><h3>Routines to confirm</h3><p class="notice">Approve a routine only after your coach has assigned it.</p>
+      ${data.candidates.length ? data.candidates.map((r) => row(r, false)).join("") : '<p class="empty">No candidate routines.</p>'}
+      <details><summary>Approved routines (${data.routines?.length ?? 0})</summary>${(data.routines || []).map((r) => row(r, true)).join("")}</details>
+      <p class="notice">To correct a single workout, open its details from Tracker.</p></section>
+    <section class="panel"><h3>Data synchronisation</h3><p class="notice">${safe($("sync-state").textContent)}</p>
+      <p class="notice">${data.sync?.hevy_routines ? "Hevy routine catalogue " + stamp(data.sync.hevy_routines) + " MYT"
+        + (Date.now() - Date.parse(data.sync.hevy_routines) > 3600000 ? " (stale)" : "") : "Hevy routine catalogue sync time unavailable"}</p>
+      <p class="muted">${safe($("refresh-state").textContent)}</p></section>`;
+}
+
+function render() {
+  if (!data) return;
+  const view = { tracker, progress, review: reviewPanel, manage }[tab];
+  $("content").innerHTML = view();
+  for (const button of document.querySelectorAll("[data-tab]")) {
+    if (button.dataset.tab === tab) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+  }
+}
+
+function detail(id) {
+  const s = data?.sessions.find((workout) => workout.id === id);
+  if (!s) return;
+  $("detail-title").textContent = name(s.title);
+  $("detail-date").textContent = `${stamp(s.date)} MYT · ${labels[s.category]} · ${s.source}`;
+  const groups = new Map();
+  for (const set of s.sets) {
+    const key = set.index ?? set.exercise;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(set);
+  }
+  const main = `<div class="detail-metrics"><span>${safe(duration(s.duration_s) ?? "Duration unavailable")}</span>
+    ${s.distance_m == null ? "" : "<span>" + safe(distance(s.distance_m)) + "</span>"}
+    ${s.category === "coach" ? `<span class="tag ${s.review?.reviewed ? "" : "pending"}">${s.review?.reviewed ? "Reviewed" : "Awaiting review"}</span>` : ""}</div>`;
+  const tables = [...groups.values()].map((sets) => {
+    const cells = [
+      { label: "kg", field: "kg" }, { label: "Reps", field: "reps" }, { label: "RPE", field: "rpe" },
+      { label: "Time", field: "seconds", render: (value) => value + "s" },
+      { label: "Distance", field: "distance_m", render: distance },
+    ].filter(({ field }) => sets.some((set) => set[field] != null));
+    return `<section class="exercise"><h3>${safe(sets[0].exercise)}</h3>
+      <table><thead><tr><th scope="col">Set</th>${cells.map((cell) => `<th scope="col">${cell.label}</th>`).join("")}</tr></thead>
+      <tbody>${sets.map((set, i) => `<tr><td>${set.warmup ? "Warm-up" : i + 1}</td>
+        ${cells.map(({ field, render }) => `<td>${safe(set[field] == null ? "—" : render ? render(set[field]) : set[field])}</td>`).join("")}</tr>`).join("")}
+      </tbody></table></section>`;
+  }).join("");
+  const review = s.category === "coach" ? `<section class="detail-section"><h3>Coach feedback</h3>
+    ${s.review?.reviewed_at ? `<p class="muted">Reviewed ${stamp(s.review.reviewed_at)} MYT</p>` : ""}
+    <form id="review-form" data-id="${safe(id)}"><label for="feedback">Notes</label>
+      <textarea id="feedback" maxlength="2000" placeholder="Technique or next steps">${safe(s.review?.feedback)}</textarea>
+      <label class="checkbox"><input type="checkbox" id="reviewed" ${s.review?.reviewed ? "checked" : ""}> Mark as reviewed</label>
+      <button class="primary">Save review</button></form></section>` : "";
+  const classification = data.role === "owner" ? `<section class="detail-section"><form id="classification-form" data-id="${safe(id)}">
+    <label for="classification">Workout classification</label><select id="classification">
+      <option value="">Use routine and activity rules</option>
+      ${categories.map((k) => `<option value="${k}">${labels[k]}${k === s.category ? " (current)" : ""}</option>`).join("")}</select>
+    <button class="action">Apply classification</button></form></section>` : "";
+  $("detail-body").innerHTML = main + tables + review + classification + '<p id="detail-status" class="status" role="status"></p>';
+  if (!$("detail").open) $("detail").showModal();
+}
+
+async function copySummary() {
+  const summary = whatsappSummary(data.sessions, month, localDay(new Date()), filter);
+  try {
+    await navigator.clipboard.writeText(summary);
+    if ($("copy")) $("copy").textContent = "Copied";
+    $("notice").textContent = "Training summary copied.";
+  } catch {
+    if (!$("app").hidden) {
+      $("summary-text").value = summary;
+      $("summary-dialog").showModal();
+      $("summary-text").select();
+    }
+  }
+}
+
+async function change(button, action, body, id) {
+  button.disabled = true;
+  const active = generation;
+  try {
+    await api(action, body);
+    const refreshed = await load();
+    if (active !== generation) return;
+    if (id && refreshed) detail(id);
+    const target = id ? $("detail-status") : $("notice");
+    if (target) target.textContent = refreshed ? "Saved." : "Saved. The page couldn’t refresh.";
+  } catch (error) {
+    if (active !== generation) return;
+    if (error.status === 401 || (error.status === 403 && error.message === "Access not authorised")) clear(error.message);
+    else (id ? $("detail-status") : $("notice")).textContent = error.message;
+  } finally { button.disabled = false; }
+}
+
+function urlToken(bytes) {
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+async function completeSignIn(url) {
+  const home = new URL(redirect);
+  if (url.origin !== home.origin || url.pathname !== home.pathname) throw new Error("Paste a callback from this Training Room address.");
+  const code = url.searchParams.get("code");
+  if (!code || !/^[\w-]{20,128}$/.test(code)) throw new Error("That callback is invalid. Request a new sign-in link.");
+  const verifier = stored(verifierKey);
+  if (!verifier || Date.now() > verifier.until) {
+    $("callback-copy").value = redirect + "?code=" + encodeURIComponent(code);
+    $("callback-copy").hidden = false;
+    throw new Error("Finish signing in where you requested the link. Copy this callback and paste it under sign-in help there.");
+  }
+  const next = await request("exchange", { code, verifier: verifier.value }, null);
+  saveSession(next);
+  store(verifierKey, null);
+  $("callback-copy").value = $("callback").value = $("email").value = "";
+  $("callback-copy").hidden = true;
+  await load();
+}
+
+$("login-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const button = event.submitter;
+  button.disabled = true;
+  $("login-message").textContent = "Requesting a link…";
+  try {
+    const verifier = urlToken(crypto.getRandomValues(new Uint8Array(32)));
+    const challenge = urlToken(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
+    store(verifierKey, { value: verifier, until: Date.now() + 3600000 });
+    if (!stored(verifierKey)) throw new Error("Allow browser storage to use email sign-in.");
+    await request("login", { email: $("email").value, redirect, challenge }, null);
+    $("login-message").textContent = "If your address is approved, look for a sign-in link in your inbox or spam folder.";
+  } catch (error) {
+    $("login-message").textContent = error.message;
+  } finally { button.disabled = false; }
+});
+$("callback-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  event.submitter.disabled = true;
+  try {
+    await completeSignIn(new URL($("callback").value.trim()));
+  } catch (error) {
+    $("login-message").textContent = error instanceof TypeError ? "Paste the full callback link." : error.message;
+  } finally { event.submitter.disabled = false; }
+});
+$("signout").onclick = () => {
+  const access = session?.access_token;
+  clear("Signed out.");
+  if (access) request("logout", {}, access).catch(() => {});
+};
+$("refresh").onclick = load;
+$("close-detail").onclick = () => $("detail").close();
+$("detail").addEventListener("close", () => {
+  $("detail-body").replaceChildren();
+  $("detail-title").textContent = $("detail-date").textContent = "";
+});
+$("summary-dialog").addEventListener("close", () => { $("summary-text").value = ""; });
+$("tabs").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-tab]");
+  if (!button || button.hidden) return;
+  tab = button.dataset.tab;
+  render();
+  window.scrollTo(0, 0);
+});
+$("content").addEventListener("click", (event) => {
+  const button = event.target.closest("button");
+  if (!button) return;
+  if (button.dataset.id) detail(button.dataset.id);
+  else if (button.dataset.filter) {
+    filter = button.dataset.filter;
+    render();
+    $("content").querySelector(`[data-filter="${filter}"]`).focus();
+  } else if (button.id === "copy") copySummary();
+  else if (button.dataset.routine) change(button, "approve", { routine_id: button.dataset.routine, enabled: button.dataset.enable === "true" });
+  else if (button.dataset.member) change(button, "member", { email: button.dataset.member, enabled: button.dataset.enable === "true" });
+});
+$("content").addEventListener("change", (event) => {
+  if (event.target.id === "month") month = event.target.value;
+  else if (event.target.id === "exercise") exercise = event.target.value;
+  else return;
+  render();
+  $(event.target.id)?.focus();
+});
+$("content").addEventListener("submit", (event) => {
+  if (event.target.id !== "member-form") return;
+  event.preventDefault();
+  change(event.submitter, "member", { email: $("coach-email").value, enabled: true });
+});
+$("detail-body").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const id = event.target.dataset.id;
+  if (event.target.id === "review-form") {
+    change(event.submitter, "review", { id, feedback: $("feedback").value, reviewed: $("reviewed").checked }, id);
+  } else if (event.target.id === "classification-form") {
+    change(event.submitter, "classify", { id, category: $("classification").value || null }, id);
+  }
+});
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && session && Date.now() - lastCheck > 120000) load();
+});
+addEventListener("storage", (event) => {
+  if (event.key === storageKey && !event.newValue) clear("Signed out.");
+});
+
+const callback = new URL(location.href);
+try { sessionStorage.removeItem("training-room-session-v1"); } catch { /* Older portal storage may be unavailable. */ }
+session = stored(storageKey);
+if (callback.search || callback.hash) {
+  history.replaceState(null, "", new URL(redirect).pathname);
+  if (callback.searchParams.has("code")) {
+    try { await completeSignIn(callback); } catch (error) { $("login-message").textContent = error.message; }
+  } else if (callback.searchParams.has("error") || new URLSearchParams(callback.hash.slice(1)).has("error")) {
+    $("login-message").textContent = "This sign-in link is invalid or expired. Request a new one.";
+  }
+} else if (session) {
+  $("login-message").textContent = "Connecting…";
+  await load();
+}
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});

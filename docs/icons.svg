@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <symbol id="tracker" viewBox="0 0 24 24"><path d="M7 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M8 2v6m8-6v6M3 11h18m-13 5 2 2 5-4"/></symbol>
+  <symbol id="progress" viewBox="0 0 24 24"><path d="M4 4v16h16M7 15l5-5 3 3 5-6m-4 0h4v4"/></symbol>
+  <symbol id="review" viewBox="0 0 24 24"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-9l-5 3v-3a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm3 7 2 2 5-5"/></symbol>
+  <symbol id="manage" viewBox="0 0 24 24"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></symbol>
+  <symbol id="coach" viewBox="0 0 24 24"><path d="M8 4h8l4 4v12H4V4Zm8 0v4h4M8 14l2 2 5-5"/></symbol>
+  <symbol id="independent" viewBox="0 0 24 24"><path d="M2 10v4m3-7v10m14-10v10m3-7v4M6 12h12"/></symbol>
+  <symbol id="cardio" viewBox="0 0 24 24"><path d="M2 12h4l3-6 4 12 3-6h6"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+</svg>

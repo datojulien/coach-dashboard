@@ -1,0 +1,15 @@
+{
+  "id": "./",
+  "name": "Training Room",
+  "short_name": "Training Room",
+  "description": "Training log and coach feedback",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f5f4ef",
+  "theme_color": "#24634c",
+  "icons": [
+    {"src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}
+  ]
+}

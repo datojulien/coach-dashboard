@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f5f4ef">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#17211d">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Training Room">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://lqbvvpfvpxwmjzjdefhf.supabase.co; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="style.css">
+  <title>Training Room</title>
+</head>
+<body>
+  <main class="shell">
+    <header class="brand">
+      <img src="icon.svg" class="mark" width="48" height="48" alt="">
+      <div><h1>Training Room</h1><p>Training log &amp; coach feedback</p></div>
+      <button id="signout" class="quiet" hidden>Sign out</button>
+    </header>
+    <section id="login" class="panel login">
+      <h2>Welcome back</h2>
+      <p>Enter your approved email address to receive a sign-in link.</p>
+      <form id="login-form">
+        <label for="email">Email address</label>
+        <input id="email" type="email" inputmode="email" required autocomplete="email" autocapitalize="off" spellcheck="false" maxlength="254" placeholder="you@example.com">
+        <button type="submit" class="primary">Send sign-in link</button>
+      </form>
+      <details id="link-help">
+        <summary>Sign-in help for the home-screen app</summary>
+        <p>Request the email from Training Room on your home screen. If Mail opens Safari, copy the callback link shown there and paste it here.</p>
+        <form id="callback-form">
+          <label for="callback">Callback link</label>
+          <input id="callback" type="url" autocomplete="off" inputmode="url" autocapitalize="off" spellcheck="false" required maxlength="500">
+          <button type="submit" class="action">Finish signing in</button>
+        </form>
+      </details>
+      <textarea id="callback-copy" aria-label="Link to copy into the home-screen app" readonly hidden></textarea>
+      <p id="login-message" role="status" class="status"></p>
+    </section>
+    <section id="app" hidden>
+      <div class="sync"><div><span id="sync-state" role="status"></span><small id="refresh-state"></small></div><button id="refresh" class="quiet">Refresh</button></div>
+      <p id="notice" role="status" class="status"></p>
+      <div id="content"></div>
+      <nav id="tabs" aria-label="Main navigation">
+        <button data-tab="tracker" aria-current="page"><svg aria-hidden="true"><use href="icons.svg#tracker"/></svg>Tracker</button>
+        <button data-tab="progress"><svg aria-hidden="true"><use href="icons.svg#progress"/></svg>Progress</button>
+        <button data-tab="review"><svg aria-hidden="true"><use href="icons.svg#review"/></svg>Review</button>
+        <button data-tab="manage" hidden><svg aria-hidden="true"><use href="icons.svg#manage"/></svg>Manage</button>
+      </nav>
+    </section>
+  </main>
+  <dialog id="detail" aria-labelledby="detail-title">
+    <header class="dialog-head">
+      <div><h2 id="detail-title"></h2><p id="detail-date" class="muted"></p></div>
+      <button id="close-detail" aria-label="Close workout details" class="quiet"><svg aria-hidden="true"><use href="icons.svg#close"/></svg></button>
+    </header>
+    <div id="detail-body"></div>
+  </dialog>
+  <dialog id="summary-dialog" aria-labelledby="summary-title">
+    <h2 id="summary-title">Training summary</h2>
+    <label for="summary-text">Select and copy for WhatsApp</label>
+    <textarea id="summary-text" readonly></textarea>
+    <form method="dialog"><button class="action">Done</button></form>
+  </dialog>
+  <script src="app.js" type="module"></script>
+</body>
+</html>

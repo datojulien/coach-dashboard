@@ -1,0 +1,230 @@
+"""Browser regressions against the public shell, with synthetic API responses."""
+import argparse
+import copy
+import functools
+import http.server
+import json
+import threading
+from datetime import date
+from pathlib import Path
+
+from playwright.sync_api import expect, sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+TODAY = date.today().isoformat()
+ENDPOINT = "**/functions/v1/coach-portal"
+SESSION = {"access_token": "fixture-token", "refresh_token": "fixture-refresh"}
+
+
+def workout(id, title, category, **fields):
+    return {"id": id, "title": title, "category": category, "date": TODAY + "T06:00:00Z",
+            "sets": [], "source": "Hevy", "duration_s": 2700, "review": None, **fields}
+
+
+class SilentServer(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, format, *args):
+        pass
+
+
+def exercise_fixture():
+    return {"exercise": "Dumbbell Bench Press", "template": "bench", "index": 0, "kg": 34, "reps": 6, "rpe": 8}
+
+
+def check_site(browser, size, color, out, url):
+    owner = size["width"] != 412
+    context = browser.new_context(
+        viewport=size, color_scheme=color, is_mobile=size["width"] < 450,
+        has_touch=size["width"] < 450, timezone_id="Asia/Kuala_Lumpur",
+    )
+    if browser.browser_type.name == "chromium":
+        context.grant_permissions(["clipboard-read", "clipboard-write"])
+    # WebKit handles CORS preflights outside Playwright’s interception. Route
+    # synthetic responses over loopback here; the live API test verifies CORS.
+    context.add_init_script("""
+        const fetchFromBrowser = window.fetch.bind(window);
+        window.fetch = (url, options) =>
+          fetchFromBrowser(String(url).replace(
+            "https://lqbvvpfvpxwmjzjdefhf.supabase.co/functions/v1/coach-portal",
+            location.origin + "/functions/v1/coach-portal"
+          ), options);
+    """)
+    page = context.new_page()
+    page_errors = []
+    page.on("pageerror", lambda error: page_errors.append(str(error)))
+    console_errors = []
+    page.on("console", lambda message: console_errors.append(message.text) if message.type == "error" else None)
+    role = "owner" if owner else "coach"
+    fixtures = {
+        "role": role, "fetched_at": TODAY + "T07:00:00Z", "history_start": "2026-10-05",
+        "sync": {"hevy": TODAY + "T06:50:00Z", "apple_latest_record": TODAY + "T06:15:00Z"},
+        "members": [{"email": "coach@example.test", "enabled": True}] if owner else [],
+        "candidates": [{"routine_id": "candidate", "title": "Pull 7.2"}] if owner else [],
+        "routines": [{"routine_id": "routine-push", "title": "Push 7.1"}],
+        "sessions": [
+            workout("1", "Push 7.1", "coach", routine_id="routine-push",
+                    sets=[{**exercise_fixture(), "kg": 20, "reps": 10, "warmup": True}, exercise_fixture()]),
+            workout("2", "Full Body Circuit", "independent", sets=[exercise_fixture()]),
+            workout("3", "Stair Climbing", "cardio"),
+        ],
+    }
+    # Browser routes mock only the API. The actual stylesheet, JavaScript and service worker are served.
+    mode = "normal"
+    submitted = []
+
+    def intercept(route):
+        nonlocal mode
+        if route.request.method == "OPTIONS":
+            route.fulfill(status=204, headers={
+                "access-control-allow-origin": "*", "access-control-allow-headers": "content-type, authorization",
+                "access-control-allow-methods": "POST, OPTIONS",
+            })
+            return
+        body = route.request.post_data_json
+        submitted.append(body["action"])
+        headers = {"access-control-allow-origin": "*", "cache-control": "no-store"}
+        if mode == "offline":
+            route.abort()
+            return
+
+        status, result = 200, {"ok": True}
+        if body["action"] == "login":
+            assert len(body["challenge"]) == 43 and body["redirect"] == url
+        elif body["action"] == "exchange":
+            assert body["code"] == "fixture-auth-code-abcd" and len(body["verifier"]) == 43
+            result = SESSION
+        elif body["action"] == "dashboard":
+            if mode in ("expired", "revoked"):
+                status, result = (401, {"error": "Sign in again"}) if mode == "expired" else (403, {"error": "Access not authorised"})
+            else:
+                result = fixtures
+        elif body["action"] == "review":
+            fixtures["sessions"][0]["review"] = {"reviewed": body["reviewed"], "feedback": body["feedback"]}
+        elif body["action"] == "refresh":
+            status, result = 401, {"error": "Request a new sign-in link"}
+        route.fulfill(status=status, headers=headers, json=copy.deepcopy(result))
+
+    context.route(ENDPOINT, intercept)
+    try:
+        page.goto(url)
+        app = page.locator("#app")
+        expect(app).to_be_hidden()
+        if out and size["width"] == 390 and color == "light":
+            page.screenshot(path=str(out / "training-room-login.png"))
+        page.get_by_label("Email address").fill("owner@example.test" if owner else "coach@example.test")
+        page.get_by_role("button", name="Send sign-in link").click()
+        expect(page.get_by_role("status").filter(has_text="look for a sign-in link")).to_be_visible()
+        if browser.browser_type.name == "webkit":
+            # Separate browser/PWA storage. Safari displays a pasteable PKCE callback.
+            mail = browser.new_context()
+            mail_page = mail.new_page()
+            mail_page.goto(url + "?code=fixture-auth-code-abcd")
+            callback = mail_page.get_by_role("textbox", name="Link to copy into the home-screen app")
+            expect(callback).to_be_visible()
+            expect(callback).to_have_value(url + "?code=fixture-auth-code-abcd")
+            assert mail_page.url == url
+            page.get_by_text("Sign-in help for the home-screen app").click()
+            page.get_by_label("Callback link").fill(callback.input_value())
+            page.get_by_role("button", name="Finish signing in").click()
+            mail.close()
+        else:
+            page.goto(url + "?code=fixture-auth-code-abcd")
+        expect(page.get_by_role("heading", name="This week")).to_be_visible()
+        expect(page.get_by_text("Workout history")).to_be_visible()
+        assert page.url == url
+        expect(page.get_by_role("button", name="Manage")).to_be_visible() if owner else expect(
+            page.get_by_role("button", name="Manage")).to_be_hidden()
+        assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+        assert page.evaluate("matchMedia('(prefers-color-scheme: dark)').matches") == (color == "dark")
+        if out and size["width"] == 390:
+            page.screenshot(path=str(out / f"training-room-tracker-{color}.png"))
+
+        page.get_by_role("button", name="Push 7.1", exact=False).first.click()
+        expect(page.get_by_role("heading", name="Dumbbell Bench Press")).to_be_visible()
+        expect(page.get_by_text("Warm-up")).to_be_visible()
+        expect(page.get_by_role("dialog")).to_be_visible()
+        if out and size["width"] == 390 and color == "light":
+            page.screenshot(path=str(out / "training-room-workout.png"))
+        page.get_by_label("Notes").fill("<img src=x onerror=alert(1)> Fixture review")
+        page.get_by_text("Mark as reviewed").click()
+        page.get_by_role("button", name="Save review").click()
+        expect(page.get_by_text("Saved.", exact=True)).to_be_visible()
+        expect(page.get_by_label("Notes")).to_have_value("<img src=x onerror=alert(1)> Fixture review")
+        assert not page.locator("img[src=x]").count()
+        page.get_by_role("button", name="Close workout details").click()
+
+        page.get_by_role("button", name="Progress", exact=True).click()
+        expect(page.get_by_text("Best estimated 1RM")).to_be_visible()
+        expect(page.get_by_text("41 kg").first).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+        if out and size["width"] == 390 and color == "light":
+            page.screenshot(path=str(out / "training-room-progress.png"))
+        page.get_by_role("button", name="Review", exact=True).click()
+        expect(page.get_by_role("heading", name="Reviewed · 1")).to_be_visible()
+        if owner:
+            page.get_by_role("button", name="Manage", exact=True).click()
+            expect(page.get_by_role("heading", name="Routines to confirm")).to_be_visible()
+            page.get_by_role("button", name="Grant access").click()
+        page.get_by_role("button", name="Tracker", exact=True).click()
+        page.get_by_role("button", name="Cardio", exact=True).click()
+        expect(page.get_by_role("button", name="Stair Climbing", exact=False)).to_be_visible()
+        expect(page.get_by_role("button", name="Push 7.1", exact=False)).to_be_hidden()
+        page.get_by_role("button", name="Copy summary").click()
+        if browser.browser_type.name == "chromium":
+            expect(page.get_by_role("button", name="Copied", exact=True)).to_be_visible()
+            copied = page.evaluate("navigator.clipboard.readText()")
+            assert "Stair Climbing" in copied and "Push 7.1" not in copied
+
+        mode = "offline"
+        page.get_by_role("button", name="Refresh", exact=True).click()
+        expect(page.get_by_text("Refresh failed.", exact=False)).to_be_visible()
+        mode = "expired" if owner else "revoked"
+        page.get_by_role("button", name="Refresh", exact=True).click()
+        expect(page.get_by_role("heading", name="Welcome back")).to_be_visible()
+        expect(app).to_be_hidden()
+        assert page.evaluate("!localStorage.getItem('training-room-session-v2')")
+        assert page.locator("#content").text_content() == ""
+        assert submitted.count("refresh") == int(owner)
+        assert not page_errors, page_errors
+
+        manifest = page.request.get(url + "manifest.webmanifest").json()
+        assert manifest["display"] == "standalone"
+        for path, size_px in (("apple-touch-icon.png", 180), ("icon-192.png", 192), ("icon-512.png", 512)):
+            resource = page.request.get(url + path)
+            assert resource.ok and int.from_bytes(resource.body()[16:20], "big") == size_px
+        assert page.evaluate("""async () => {
+          if (!('serviceWorker' in navigator)) return false;
+          await navigator.serviceWorker.ready;
+          const entries = await (await caches.open("training-room-shell-v3")).keys();
+          return entries.length === 10 && entries.every(entry => entry.url.startsWith(location.origin) && !entry.url.includes('?'));
+        }""")
+    except AssertionError as error:
+        raise AssertionError(f"{error}\nBrowser errors: {page_errors + console_errors}; requested: {submitted}\n"
+                             f"Login status: {page.locator('#login-message').text_content()}") from error
+    finally:
+        context.close()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--screenshots", type=Path)
+    args = parser.parse_args()
+    if args.screenshots:
+        args.screenshots.mkdir(parents=True, exist_ok=True)
+    handler = functools.partial(SilentServer, directory=ROOT / "docs")
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright() as browsers:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{server.server_port}/"
+        for engine, width, height, color in (
+            ("webkit", 390, 844, "light"), ("webkit", 390, 844, "dark"),
+            ("webkit", 320, 700, "light"), ("chromium", 412, 915, "dark"), ("chromium", 1366, 900, "light"),
+        ):
+            browser = getattr(browsers, engine).launch()
+            try:
+                check_site(browser, {"width": width, "height": height}, color, args.screenshots, url)
+                print(f"PASS {engine} {width}×{height} {color}")
+            finally:
+                browser.close()
+
+
+if __name__ == "__main__":
+    main()
