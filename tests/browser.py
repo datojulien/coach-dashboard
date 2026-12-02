@@ -16,6 +16,7 @@ TODAY = datetime.now(ZoneInfo("Asia/Kuala_Lumpur")).date()
 ENDPOINT = "/functions/v1/coach-portal"
 SESSION = {"access_token": "fixture-token", "refresh_token": "fixture-refresh"}
 VIEW_TOKEN = "trv_" + "V" * 43
+REVIEW_TOKEN = "trv_" + "R" * 43
 
 
 def workout(id, title, category, days_ago=0, **fields):
@@ -30,7 +31,7 @@ class SilentServer(http.server.SimpleHTTPRequestHandler):
             self.send_error(404)
             return
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        result = self.server.api_callback(body)
+        result = self.server.api_callback(body, self.headers.get("Authorization"))
         if result is None:
             self.close_connection = True
             return
@@ -103,10 +104,13 @@ def check_site(browser, size, color, out, url, server):
     # Browser routes mock only the API. The actual stylesheet, JavaScript and service worker are served.
     mode = "normal"
     submitted = []
-    view_link = {"id": "2fe67705-f3c2-414b-8406-f1b427115669", "label": "Test coach", "created_at": recent.isoformat()}
+    view_link = {"id": "2fe67705-f3c2-414b-8406-f1b427115669", "label": "Test coach",
+                 "created_at": recent.isoformat(), "can_review": False}
+    review_link = {**view_link, "id": "82e1ac61-897d-4943-806f-162b468d9e06", "label": "Review link", "can_review": True}
+    links_by_token = {f"Bearer {VIEW_TOKEN}": view_link, f"Bearer {REVIEW_TOKEN}": review_link}
     fixtures["view_links"] = []
 
-    def intercept(body):
+    def intercept(body, authorization):
         submitted.append(body["action"])
         if mode == "offline":
             return None
@@ -123,23 +127,30 @@ def check_site(browser, size, color, out, url, server):
             else:
                 result = fixtures
         elif body["action"] == "create_view_link":
-            assert owner and body["label"] == view_link["label"]
-            fixtures["view_links"].append(view_link)
-            result = {**view_link, "url": url + "#view=" + VIEW_TOKEN}
+            link = review_link if body["can_review"] else view_link
+            assert owner and body["label"] == link["label"]
+            fixtures["view_links"].append(link)
+            result = {**link, "url": url + "#view=" + (REVIEW_TOKEN if body["can_review"] else VIEW_TOKEN)}
         elif body["action"] == "revoke_view_link":
-            assert owner and body["id"] == view_link["id"]
-            fixtures["view_links"].clear()
+            assert owner
+            fixtures["view_links"] = [link for link in fixtures["view_links"] if link["id"] != body["id"]]
         elif body["action"] == "view_dashboard":
-            if fixtures["view_links"]:
-                result = {key: fixtures[key] for key in ("history_start", "fetched_at", "sessions", "sync")}
-                result = {**result, "role": "viewer", "sessions": [
-                    {**session, "review": {"reviewed": True} if session["review"] else None}
-                    for session in result["sessions"]
-                ]}
+            link = links_by_token.get(authorization)
+            if link in fixtures["view_links"]:
+                result = {key: fixtures[key] for key in ("history_start", "fetched_at", "sessions", "sync", "routines")}
+                result = {**result, "role": "reviewer" if link["can_review"] else "viewer"}
+                if not link["can_review"]:
+                    result["sessions"] = [
+                        {**session, "review": {"reviewed": True} if session["review"] else None}
+                        for session in result["sessions"]
+                    ]
             else:
                 status, result = 403, {"error": "This private view link is invalid or has been revoked."}
-        elif body["action"] == "review":
-            fixtures["sessions"][0]["review"] = {"reviewed": body["reviewed"], "feedback": body["feedback"]}
+        elif body["action"] in ("review", "view_review"):
+            if body["action"] == "view_review" and (authorization != f"Bearer {REVIEW_TOKEN}" or review_link not in fixtures["view_links"]):
+                status, result = 403, {"error": "This private view link is invalid or has been revoked."}
+            else:
+                fixtures["sessions"][0]["review"] = {"reviewed": body["reviewed"], "feedback": body["feedback"]}
         elif body["action"] in ("apple_effort", "view_apple_effort"):
             assert body["id"] in ("strength-apple", "cardio-apple")
             strength = body["id"] == "strength-apple"
@@ -263,8 +274,8 @@ def check_site(browser, size, color, out, url, server):
             expect(page.get_by_role("heading", name="Routines to confirm")).to_be_visible()
             page.get_by_role("button", name="Grant access").click()
             page.get_by_label("Link label").fill(view_link["label"])
-            page.get_by_role("button", name="Create private view link").click()
-            reveal = page.get_by_role("dialog", name="Private view link")
+            page.get_by_role("button", name="Create private link").click()
+            reveal = page.get_by_role("dialog", name="Private link")
             link = reveal.get_by_label("Link to copy")
             expect(link).to_have_value(url + "#view=" + VIEW_TOKEN)
             share_url = link.input_value()
@@ -278,19 +289,59 @@ def check_site(browser, size, color, out, url, server):
             """)
             shared_page = viewer.new_page()
             shared_page.goto(share_url)
-            expect(shared_page.get_by_text("Read-only workout view")).to_be_visible()
+            expect(shared_page.get_by_text("Read-only access")).to_be_visible()
             expect(shared_page.get_by_role("heading", name="Workout history")).to_be_visible()
             expect(shared_page.get_by_role("button", name="Manage", exact=True)).to_be_hidden()
-            expect(shared_page.get_by_role("button", name="Review", exact=True)).to_be_hidden()
+            shared_page.get_by_role("button", name="Progress", exact=True).click()
+            expect(shared_page.get_by_role("heading", name="Training frequency")).to_be_visible()
+            programmes = shared_page.get_by_role("heading", name="Training programmes").locator("..")
+            expect(programmes.get_by_text("Completed", exact=False)).to_be_visible()
+            expect(shared_page.get_by_text("Best estimated 1RM")).to_be_visible()
+            shared_page.get_by_role("button", name="Refresh", exact=True).click()
+            expect(shared_page.get_by_role("button", name="Refresh", exact=True)).to_be_enabled()
+            expect(shared_page.get_by_role("button", name="Progress", exact=True)).to_have_attribute("aria-current", "page")
+            shared_page.get_by_role("button", name="Review", exact=True).click()
+            expect(shared_page.get_by_role("heading", name="Reviewed · 1")).to_be_visible()
             shared_page.get_by_role("button", name="Push 7.1", exact=False).first.click()
             expect(shared_page.get_by_role("img", name="Heart-rate trend", exact=False)).to_be_visible()
             expect(shared_page.get_by_role("button", name="Save review")).to_be_hidden()
+            expect(shared_page.get_by_text("Fixture review", exact=False)).to_be_hidden()
             shared_page.get_by_role("button", name="Close workout details").click()
+            sign_in = viewer.new_page()
+            sign_in.goto(share_url)
+            sign_in.get_by_role("button", name="Sign in", exact=True).click()
+            expect(sign_in.get_by_role("heading", name="Welcome back")).to_be_visible()
+            assert sign_in.url == url
+            sign_in.close()
+            page.get_by_label("Link label").fill(review_link["label"])
+            page.get_by_label("Link access").select_option("review")
+            page.get_by_role("button", name="Create private link").click()
+            expect(link).to_have_value(url + "#view=" + REVIEW_TOKEN)
+            review_address = link.input_value()
+            reveal.get_by_role("button", name="Done").click()
+            reviewer = viewer.new_page()
+            reviewer.goto(review_address)
+            expect(reviewer.get_by_text("Coach review access")).to_be_visible()
+            expect(reviewer.get_by_role("button", name="Manage", exact=True)).to_be_hidden()
+            reviewer.get_by_role("button", name="Review", exact=True).click()
+            reviewer.get_by_role("button", name="Push 7.1", exact=False).first.click()
+            expect(reviewer.get_by_label("Notes")).to_have_value("<img src=x onerror=alert(1)> Fixture review")
+            reviewer.get_by_label("Notes").fill("Saved from a private coach link.")
+            reviewer.get_by_role("button", name="Save review").click()
+            expect(reviewer.get_by_text("Saved.", exact=True)).to_be_visible()
+            assert fixtures["sessions"][0]["review"]["feedback"] == "Saved from a private coach link."
+            assert "view_review" in submitted
+            page.get_by_role("button", name="Revoke link for Review link").click()
+            expect(page.get_by_role("button", name="Revoke link for Review link")).to_be_hidden()
+            reviewer.get_by_role("button", name="Save review").click()
+            expect(reviewer.get_by_text("This private view link is invalid or has been revoked.")).to_be_visible()
+            expect(reviewer.get_by_role("dialog")).to_be_hidden()
             page.get_by_role("button", name="Revoke link for Test coach").click()
             expect(page.get_by_role("button", name="Revoke link for Test coach")).to_be_hidden()
             shared_page.get_by_role("button", name="Refresh", exact=True).click()
             expect(shared_page.get_by_text("This private view link is invalid or has been revoked.")).to_be_visible()
             expect(shared_page.get_by_role("heading", name="Workout history")).to_be_hidden()
+            expect(shared_page.get_by_role("heading", name="Coach review")).to_be_hidden()
             assert shared_page.url == url
             assert shared_page.evaluate("localStorage.length === 0")
             viewer.close()

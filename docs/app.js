@@ -136,7 +136,7 @@ async function load() {
   if (activeLoad) return activeLoad;
   const active = generation;
   const shared = viewToken;
-  $("signout").textContent = shared ? "Close view" : "Sign out";
+  $("signout").textContent = shared ? (session ? "Open account" : "Sign in") : "Sign out";
   $("refresh").disabled = true;
   if (!data) {
     $("login").hidden = $("resume-retry").hidden = true;
@@ -150,11 +150,10 @@ async function load() {
       if (active !== generation) return false;
       data = result;
       if (!month) month = localDay(new Date()).slice(0, 7);
-      if (shared) tab = "tracker";
       if (data.role !== "owner" && tab === "manage") tab = "tracker";
       document.querySelector('[data-tab="manage"]').hidden = data.role !== "owner";
       $("view-mode").hidden = !shared;
-      $("tabs").hidden = Boolean(shared);
+      $("view-mode").textContent = data.role === "reviewer" ? "Coach review access" : "Read-only access";
       $("login").hidden = $("resume").hidden = true;
       $("app").hidden = $("signout").hidden = false;
       $("notice").textContent = "";
@@ -349,12 +348,15 @@ function manage() {
         <button class="action ${m.enabled ? "danger" : ""}" data-member="${safe(m.email)}" data-enable="${!m.enabled}">
           ${m.enabled ? "Revoke" : "Restore"}</button></div>`).join("")}</section>
     <section class="panel"><h3>Private view links</h3>
-      <p class="notice">Anyone with a link can view your workouts. Create a separate link for each person so you can revoke access individually.</p>
+      <p class="notice">Anyone with a link can view your workouts. Anyone with a review link can also write and edit reviews.</p>
       <form id="private-link-form"><label for="private-link-label">Link label</label>
         <input id="private-link-label" name="label" type="text" required maxlength="48" placeholder="My coach">
-        <button class="primary">Create private view link</button></form>
+        <label for="private-link-access">Link access</label><select id="private-link-access">
+          <option value="view">View workouts and progress</option><option value="review">View and edit reviews</option>
+        </select>
+        <button class="primary">Create private link</button></form>
       ${(data.view_links || []).map((link) => `<div class="manage-row"><div><strong>${safe(link.label)}</strong>
-        <small>Created ${stamp(link.created_at)} MYT</small></div>
+        <small>${link.can_review ? "Review access" : "Read-only"} · Created ${stamp(link.created_at)} MYT</small></div>
         <button class="action danger" data-view-link-id="${safe(link.id)}" aria-label="Revoke link for ${safe(link.label)}">Revoke</button></div>`).join("")}</section>
     <section class="panel"><h3>Routines to confirm</h3><p class="notice">Approve a routine only after your coach has assigned it.</p>
       ${data.candidates.length ? data.candidates.map((r) => row(r, false)).join("") : '<p class="empty">No candidate routines.</p>'}
@@ -484,7 +486,7 @@ function detail(id) {
         ${cells.map(({ field, render }) => `<td>${safe(set[field] == null ? "—" : render ? render(set[field]) : set[field])}</td>`).join("")}</tr>`).join("")}
       </tbody></table></section>`;
   }).join("");
-  const review = s.category === "coach" && !viewToken ? `<section class="detail-section"><h3>Coach feedback</h3>
+  const review = s.category === "coach" && (!viewToken || data.role === "reviewer") ? `<section class="detail-section"><h3>Coach feedback</h3>
     ${s.review?.reviewed_at ? `<p class="muted">Reviewed ${stamp(s.review.reviewed_at)} MYT</p>` : ""}
     <form id="review-form" data-id="${safe(id)}"><label for="feedback">Notes</label>
       <textarea id="feedback" maxlength="2000" placeholder="Technique or next steps">${safe(s.review?.feedback)}</textarea>
@@ -519,7 +521,9 @@ async function change(button, action, body, id) {
   button.disabled = true;
   const active = generation;
   try {
-    const result = await api(action, body);
+    const result = viewToken && action === "review"
+      ? await request("view_review", body, viewToken)
+      : await api(action, body);
     const refreshed = await load();
     if (active !== generation) return;
     if (id && refreshed) detail(id);
@@ -528,7 +532,7 @@ async function change(button, action, body, id) {
     return result;
   } catch (error) {
     if (active !== generation) return;
-    if (error.status === 401 || (error.status === 403 && error.message === "Access not authorised")) clear(error.message);
+    if (error.status === 401 || (error.status === 403 && (viewToken || error.message === "Access not authorised"))) accessLost(error.message);
     else (id ? $("detail-status") : $("notice")).textContent = error.message;
   } finally { button.disabled = false; }
 }
@@ -660,9 +664,15 @@ $("content").addEventListener("submit", async (event) => {
   if (data?.role !== "owner") return;
   if (event.target.id === "private-link-form") {
     event.preventDefault();
-    const created = await change(event.submitter, "create_view_link", { label: $("private-link-label").value });
+    const created = await change(event.submitter, "create_view_link", {
+      label: $("private-link-label").value,
+      can_review: $("private-link-access").value === "review",
+    });
     if (created?.url) {
       $("private-link-url").value = created.url;
+      $("private-link-scope").textContent = created.can_review
+        ? "Anyone with this link can view your workouts and edit coach reviews. Copy it now and share it privately."
+        : "Anyone with this link can view your workouts. Copy it now and share it privately.";
       $("private-link-dialog").showModal();
     }
     return;

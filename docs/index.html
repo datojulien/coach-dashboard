@@ -52,7 +52,7 @@
     </section>
     <section id="app" hidden>
       <div class="sync"><div><span id="sync-state" role="status"></span><small id="refresh-state"></small></div><button id="refresh" class="quiet">Refresh</button></div>
-      <p id="view-mode" class="notice" hidden>Read-only workout view</p>
+      <p id="view-mode" class="notice" hidden>Read-only access</p>
       <p id="notice" role="status" class="status"></p>
       <div id="content"></div>
       <nav id="tabs" aria-label="Main navigation">
@@ -77,8 +77,8 @@
     <form method="dialog"><button class="action">Done</button></form>
   </dialog>
   <dialog id="private-link-dialog" aria-labelledby="private-link-title">
-    <h2 id="private-link-title">Private view link</h2>
-    <p class="notice">Anyone with this link can view your workouts. Copy it now and share it privately.</p>
+    <h2 id="private-link-title">Private link</h2>
+    <p id="private-link-scope" class="notice"></p>
     <label for="private-link-url">Link to copy</label>
     <textarea id="private-link-url" readonly rows="2"></textarea>
     <button id="copy-private-link" type="button" class="action">Copy link</button>
