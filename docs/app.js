@@ -159,12 +159,17 @@ async function load() {
 
 function workoutRow(workout) {
   const { id, title, category, review, date, duration_s } = workout;
+  const summary = [formatDay(localDay(date)), labels[category], duration(duration_s)];
+  if (category === "cardio") {
+    if (workout.distance_m > 0) summary.push(distance(workout.distance_m));
+    if (workout.apple_health?.average_hr_bpm > 0) summary.push(`${Math.round(workout.apple_health.average_hr_bpm)} bpm avg`);
+  }
   const status = category === "coach"
     ? `<span class="tag ${review?.reviewed ? "" : "pending"}">${review?.reviewed ? "Reviewed" : "To review"}</span>` : "";
   return `<button class="workout" data-id="${safe(id)}">
     <span class="bubble ${category}">${icon(category)}</span>
     <span class="wtext"><strong>${safe(name(title))}</strong>
-      <small>${formatDay(localDay(date))} · ${labels[category]}${duration_s == null ? "" : " · " + safe(duration(duration_s))}</small></span>
+      <small>${safe(summary.filter(Boolean).join(" · "))}</small></span>
     ${status}<span class="chev">${icon("arrow")}</span></button>`;
 }
 
@@ -246,6 +251,8 @@ function progress() {
   for (const s of sessions) if (s.category === "coach") splits[splitOf(s.title) || "other"]++;
   const cardio = sessions.filter((s) => s.category === "cardio");
   const measured = cardio.filter((s) => s.duration_s != null);
+  const cardioDistances = cardio.filter((s) => s.distance_m > 0);
+  const cardioEnergy = cardio.filter((s) => s.apple_health?.active_energy_kcal > 0);
   const active = weeks.filter((w) => sessions.some((s) => inWeek(s, w))).length;
   return `<div class="section-head"><h2>Progress</h2><p>Since ${formatDay(data.history_start, { day: "numeric", month: "long", year: "numeric" })} · Malaysia time</p></div>
     <section class="panel"><h3>Training frequency</h3><p class="muted">Trained in ${active} of ${weeks.length} weeks, including this week.</p>
@@ -268,6 +275,8 @@ function progress() {
         '<p class="empty">No weighted working sets are available.</p>'}</section>
     <section class="panel"><h3>Cardio</h3><dl class="metrics"><div><dt>Sessions</dt><dd>${cardio.length}</dd></div>
       <div><dt>Logged duration</dt><dd>${measured.length ? safe(duration(measured.reduce((sum, s) => sum + s.duration_s, 0))) : "Unavailable"}</dd></div>
+      ${cardioDistances.length ? `<div><dt>Recorded distance</dt><dd>${safe(distance(cardioDistances.reduce((sum, s) => sum + s.distance_m, 0)))}</dd></div>` : ""}
+      ${cardioEnergy.length ? `<div><dt>Recorded active energy</dt><dd>${Math.round(cardioEnergy.reduce((sum, s) => sum + s.apple_health.active_energy_kcal, 0)).toLocaleString("en-GB")} kcal</dd></div>` : ""}
       </dl><p class="notice">Duration recorded for ${measured.length} of ${cardio.length} sessions.</p></section>`;
 }
 
@@ -312,6 +321,70 @@ function render() {
   }
 }
 
+function appleHealthPanel(workout) {
+  const apple = workout.apple_health;
+  if (!apple) return "";
+  const metrics = [
+    ["Average heart rate", apple.average_hr_bpm, "bpm"],
+    ["Peak heart rate", apple.maximum_hr_bpm, "bpm"],
+    ["Active energy", apple.active_energy_kcal, "kcal"],
+  ].filter(([, value]) => Number.isFinite(value) && value > 0);
+  return `<section class="detail-section" aria-labelledby="apple-health-title">
+    <h3 id="apple-health-title">Apple Health</h3>
+    ${apple.is_indoor == null ? "" : `<p class="muted">${apple.is_indoor ? "Indoor workout" : "Outdoor workout"}</p>`}
+    ${metrics.length ? `<dl class="metrics">${metrics.map(([label, value, unit]) =>
+      `<div><dt>${label}</dt><dd>${Math.round(value)} ${unit}</dd></div>`).join("")}</dl>` : ""}
+    <div id="apple-effort" aria-live="polite"><p class="muted">Loading heart-rate trend…</p></div>
+  </section>`;
+}
+
+function heartRateChart(points) {
+  const readings = points.filter(([minute, bpm]) => Number.isFinite(minute) && Number.isFinite(bpm) && bpm > 0);
+  if (!readings.length) return "";
+  const lower = Math.max(0, Math.floor(Math.min(...readings.map(([, bpm]) => bpm)) / 10) * 10);
+  const upper = Math.max(lower + 10, Math.ceil(Math.max(...readings.map(([, bpm]) => bpm)) / 10) * 10);
+  const end = Math.max(1, ...points.map(([minute]) => minute));
+  let connected = false;
+  const path = points.map(([minute, bpm]) => {
+    if (!Number.isFinite(bpm) || bpm <= 0) {
+      connected = false;
+      return "";
+    }
+    const x = (36 + minute / end * 274).toFixed(1);
+    const y = (92 - (bpm - lower) / (upper - lower) * 76).toFixed(1);
+    const command = connected ? `L${x},${y}` : `M${x},${y}h.01`;
+    connected = true;
+    return command;
+  }).join(" ");
+  return `<h4>Heart rate during the workout</h4><svg class="heart-trend" viewBox="0 0 320 119" role="img" aria-label="Heart-rate trend over the workout, in beats per minute">
+    <path class="heart-grid" d="M32,16H310 M32,92H310"/><text x="28" y="20" text-anchor="end">${upper}</text>
+    <text x="28" y="96" text-anchor="end">${lower}</text><text x="36" y="111">0 min</text>
+    <text x="310" y="111" text-anchor="end">${Math.round(end)} min</text><path class="heart-line" d="${path}"/>
+  </svg>`;
+}
+
+async function loadAppleEffort(id, target) {
+  const active = generation;
+  try {
+    const effort = await api("apple_effort", { id });
+    if (active !== generation || !target.isConnected) return;
+    const chart = heartRateChart(effort.graph_points || []);
+    const zones = effort.zone_seconds;
+    const coverage = effort.coverage_pct;
+    const source = effort.zones_recalculated ? "Used the earliest saved Watch zone settings." :
+      (effort.zone_snapshot_stale ? "Used the most recent saved Watch zone settings." : "");
+    target.innerHTML = (chart || '<p class="muted">No heart-rate trend was recorded for this workout.</p>') +
+      (zones ? `<h4>Estimated time in heart-rate zones</h4><dl class="metrics heart-zones">${zones.map((seconds, i) =>
+        `<div><dt>Zone ${i + 1}</dt><dd>${safe(duration(seconds))}</dd></div>`).join("")}</dl>
+        <p class="notice">Heart-rate data covered ${Math.round(coverage)}% of the workout. ${source}</p>` :
+        (chart ? '<p class="notice">There isn’t enough heart-rate or zone data to estimate time in zones.</p>' : ""));
+  } catch (error) {
+    if (active !== generation || !target.isConnected) return;
+    if (error.status === 401 || (error.status === 403 && error.message === "Access not authorised")) clear(error.message);
+    else target.textContent = "The heart-rate trend couldn’t load. Reopen the workout to try again.";
+  }
+}
+
 function detail(id) {
   const s = data?.sessions.find((workout) => workout.id === id);
   if (!s) return;
@@ -349,8 +422,9 @@ function detail(id) {
       <option value="">Use routine and activity rules</option>
       ${categories.map((k) => `<option value="${k}">${labels[k]}${k === s.category ? " (current)" : ""}</option>`).join("")}</select>
     <button class="action">Apply classification</button></form></section>` : "";
-  $("detail-body").innerHTML = main + tables + review + classification + '<p id="detail-status" class="status" role="status"></p>';
+  $("detail-body").innerHTML = main + appleHealthPanel(s) + tables + review + classification + '<p id="detail-status" class="status" role="status"></p>';
   if (!$("detail").open) $("detail").showModal();
+  if (s.apple_health) loadAppleEffort(s.apple_health.id, $("apple-effort"));
 }
 
 async function copySummary() {

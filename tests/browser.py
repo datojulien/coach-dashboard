@@ -82,9 +82,13 @@ def check_site(browser, size, color, out, url, server):
         "routines": [{"routine_id": "routine-push", "title": "Push 7.1"}],
         "sessions": [
             workout("1", "Push 7.1", "coach", routine_id="routine-push",
+                    apple_health={"id": "strength-apple", "average_hr_bpm": 112, "maximum_hr_bpm": 148,
+                                  "active_energy_kcal": 179, "is_indoor": None},
                     sets=[{**exercise_fixture(), "kg": 20, "reps": 10, "warmup": True}, exercise_fixture()]),
             workout("2", "Full Body Circuit", "independent", sets=[exercise_fixture()]),
-            workout("3", "Stair Climbing", "cardio"),
+            workout("3", "Stair Climbing", "cardio", source="Apple Watch",
+                    apple_health={"id": "cardio-apple", "average_hr_bpm": 126, "maximum_hr_bpm": 152,
+                                  "active_energy_kcal": 241, "is_indoor": True}),
             workout("4", "Pull 7.1", "coach", days_ago=9),
             workout("5", "Indoor Cycling", "cardio", days_ago=10),
             workout("6", "Full Body Strength", "independent", days_ago=19),
@@ -115,6 +119,11 @@ def check_site(browser, size, color, out, url, server):
                 result = fixtures
         elif body["action"] == "review":
             fixtures["sessions"][0]["review"] = {"reviewed": body["reviewed"], "feedback": body["feedback"]}
+        elif body["action"] == "apple_effort":
+            assert body["id"] in ("strength-apple", "cardio-apple")
+            graph = [[minute, None if minute in (11, 12) else min(140, 92 + minute * 3) + minute % 7]
+                     for minute in range(45)]
+            result = {"graph_points": graph, "zone_seconds": [480, 1680, 420, 0, 0], "coverage_pct": 95.6}
         elif body["action"] == "refresh":
             status, result = 401, {"error": "Request a new sign-in link"}
         return status, copy.deepcopy(result)
@@ -155,6 +164,9 @@ def check_site(browser, size, color, out, url, server):
             page.screenshot(path=str(out / f"training-room-tracker-{color}.png"))
 
         page.get_by_role("button", name="Push 7.1", exact=False).first.click()
+        expect(page.get_by_role("heading", name="Apple Health")).to_be_visible()
+        expect(page.get_by_text("112 bpm", exact=True)).to_be_visible()
+        expect(page.get_by_role("img", name="Heart-rate trend", exact=False)).to_be_visible()
         expect(page.get_by_role("heading", name="Dumbbell Bench Press")).to_be_visible()
         expect(page.get_by_text("Warm-up")).to_be_visible()
         expect(page.get_by_role("dialog")).to_be_visible()
@@ -184,6 +196,14 @@ def check_site(browser, size, color, out, url, server):
         page.get_by_role("button", name="Cardio", exact=True).click()
         expect(page.get_by_role("button", name="Stair Climbing", exact=False)).to_be_visible()
         expect(page.get_by_role("button", name="Push 7.1", exact=False)).to_be_hidden()
+        expect(page.get_by_text("126 bpm avg", exact=False)).to_be_visible()
+        page.get_by_role("button", name="Stair Climbing", exact=False).click()
+        expect(page.get_by_text("Indoor workout", exact=True)).to_be_visible()
+        expect(page.get_by_text("241 kcal", exact=True)).to_be_visible()
+        expect(page.get_by_role("heading", name="Estimated time in heart-rate zones")).to_be_visible()
+        if out and size["width"] == 390 and color == "light":
+            page.screenshot(path=str(out / "training-room-cardio-detail.png"))
+        page.get_by_role("button", name="Close workout details").click()
         page.get_by_role("button", name="Copy summary").click()
         if browser.browser_type.name == "chromium":
             expect(page.get_by_role("button", name="Copied", exact=True)).to_be_visible()
