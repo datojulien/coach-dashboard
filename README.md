@@ -37,4 +37,4 @@ On iPhone, use Safari’s **Share → Add to Home Screen**. For a login requeste
 
 Tracker groups workouts Monday through Sunday in Malaysia time. Tap a lime tile to show that day’s workouts or select **Show full month** to clear the day filter. The WhatsApp summary uses the selected month or day and category. A week that crosses months appears in both with the relevant days.
 
-Open a cardio or strength workout to see its recorded Apple Health metrics. A matched strength workout combines its Hevy sets with Apple Health heart rate and active energy on one entry. The heart-rate trend leaves gaps where the recording has missing data. Zone times are estimates based on saved Watch settings.
+Open a cardio or strength workout to see its recorded Apple Health metrics. A matched strength workout combines its Hevy sets with Apple Health heart rate and active energy on one entry. The chart uses dashed lines to connect recorded readings across gaps of up to five minutes. Longer gaps and gaps at the start or end stay open. Zone times and recorded coverage use the original data.

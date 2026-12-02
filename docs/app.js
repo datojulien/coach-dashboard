@@ -364,28 +364,46 @@ function appleHealthPanel(workout) {
 }
 
 function heartRateChart(points) {
-  const readings = points.filter(([minute, bpm]) => Number.isFinite(minute) && Number.isFinite(bpm) && bpm > 0);
+  const hasReading = (bpm) => Number.isFinite(bpm) && bpm > 0;
+  const timeline = points.filter(([minute]) => Number.isFinite(minute));
+  const readings = timeline.filter(([, bpm]) => hasReading(bpm));
   if (!readings.length) return "";
   const lower = Math.max(0, Math.floor(Math.min(...readings.map(([, bpm]) => bpm)) / 10) * 10);
   const upper = Math.max(lower + 10, Math.ceil(Math.max(...readings.map(([, bpm]) => bpm)) / 10) * 10);
-  const end = Math.max(1, ...points.map(([minute]) => minute));
-  let connected = false;
-  const path = points.map(([minute, bpm]) => {
-    if (!Number.isFinite(bpm) || bpm <= 0) {
-      connected = false;
-      return "";
+  const end = Math.max(1, ...timeline.map(([minute]) => minute));
+  const maxMissingMinutes = 5;
+  const path = [];
+  const bridges = [];
+  let previous = "";
+  let missingSince = null;
+  for (const [minute, bpm] of timeline) {
+    if (!hasReading(bpm)) {
+      missingSince ??= minute;
+      continue;
     }
     const x = (36 + minute / end * 274).toFixed(1);
     const y = (92 - (bpm - lower) / (upper - lower) * 76).toFixed(1);
-    const command = connected ? `L${x},${y}` : `M${x},${y}h.01`;
-    connected = true;
-    return command;
-  }).join(" ");
-  return `<h4>Heart rate during the workout</h4><svg class="heart-trend" viewBox="0 0 320 119" role="img" aria-label="Heart-rate trend over the workout, in beats per minute">
+    const position = `${x},${y}`;
+    if (previous && missingSince === null) {
+      path.push(`L${position}`);
+    } else {
+      path.push(`M${position}h.01`);
+      // The API emits a bucket for each interval, including empty ones.
+      // Measure the missing buckets, excluding the two recorded endpoints.
+      if (previous && Math.round((minute - missingSince) * 100) <= maxMissingMinutes * 100) {
+        bridges.push(`M${previous}L${position}`);
+      }
+    }
+    previous = position;
+    missingSince = null;
+  }
+  return `<h4>Heart rate during the workout</h4><svg class="heart-trend" viewBox="0 0 320 119" role="img" aria-label="Heart-rate trend over the workout, in beats per minute"${bridges.length ? ' aria-describedby="heart-gap-note"' : ""}>
     <path class="heart-grid" d="M32,16H310 M32,92H310"/><text x="28" y="20" text-anchor="end">${upper}</text>
     <text x="28" y="96" text-anchor="end">${lower}</text><text x="36" y="111">0 min</text>
-    <text x="310" y="111" text-anchor="end">${Math.round(end)} min</text><path class="heart-line" d="${path}"/>
-  </svg>`;
+    <text x="310" y="111" text-anchor="end">${Math.round(end)} min</text>
+    ${bridges.length ? `<path class="heart-line heart-gap" d="${bridges.join(" ")}"/>` : ""}
+    <path class="heart-line" d="${path.join(" ")}"/>
+  </svg>${bridges.length ? '<p id="heart-gap-note" class="heart-gap-note">Dashed lines connect readings across short gaps.</p>' : ""}`;
 }
 
 async function loadAppleEffort(id, target) {

@@ -203,6 +203,8 @@ dialog::backdrop { background: #0c1537a6; }
 .heart-trend { width: 100%; height: auto; max-height: 185px; }
 .heart-grid { stroke: var(--line); stroke-width: 1; }
 .heart-line { stroke: var(--accent); stroke-width: 2; }
+.heart-gap { stroke: var(--muted); stroke-dasharray: 3 2; }
+.heart-gap-note { color: var(--muted); font-size: 12px; }
 .heart-trend text { fill: var(--muted); stroke: none; font-size: 10px; }
 .heart-zones { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .heart-zones dd { font-size: 14px; }
