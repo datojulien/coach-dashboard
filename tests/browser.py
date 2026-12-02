@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TODAY = datetime.now(ZoneInfo("Asia/Kuala_Lumpur")).date()
 ENDPOINT = "/functions/v1/coach-portal"
 SESSION = {"access_token": "fixture-token", "refresh_token": "fixture-refresh"}
+VIEW_TOKEN = "trv_" + "V" * 43
 
 
 def workout(id, title, category, days_ago=0, **fields):
@@ -102,6 +103,8 @@ def check_site(browser, size, color, out, url, server):
     # Browser routes mock only the API. The actual stylesheet, JavaScript and service worker are served.
     mode = "normal"
     submitted = []
+    view_link = {"id": "2fe67705-f3c2-414b-8406-f1b427115669", "label": "Test coach", "created_at": recent.isoformat()}
+    fixtures["view_links"] = []
 
     def intercept(body):
         submitted.append(body["action"])
@@ -119,9 +122,25 @@ def check_site(browser, size, color, out, url, server):
                 status, result = (401, {"error": "Sign in again"}) if mode == "expired" else (403, {"error": "Access not authorised"})
             else:
                 result = fixtures
+        elif body["action"] == "create_view_link":
+            assert owner and body["label"] == view_link["label"]
+            fixtures["view_links"].append(view_link)
+            result = {**view_link, "url": url + "#view=" + VIEW_TOKEN}
+        elif body["action"] == "revoke_view_link":
+            assert owner and body["id"] == view_link["id"]
+            fixtures["view_links"].clear()
+        elif body["action"] == "view_dashboard":
+            if fixtures["view_links"]:
+                result = {key: fixtures[key] for key in ("history_start", "fetched_at", "sessions", "sync")}
+                result = {**result, "role": "viewer", "sessions": [
+                    {**session, "review": {"reviewed": True} if session["review"] else None}
+                    for session in result["sessions"]
+                ]}
+            else:
+                status, result = 403, {"error": "This private view link is invalid or has been revoked."}
         elif body["action"] == "review":
             fixtures["sessions"][0]["review"] = {"reviewed": body["reviewed"], "feedback": body["feedback"]}
-        elif body["action"] == "apple_effort":
+        elif body["action"] in ("apple_effort", "view_apple_effort"):
             assert body["id"] in ("strength-apple", "cardio-apple")
             strength = body["id"] == "strength-apple"
             missing = {0, *range(11, 16), *range(35, 41), 71} if strength else set()
@@ -243,6 +262,38 @@ def check_site(browser, size, color, out, url, server):
             page.get_by_role("button", name="Manage", exact=True).click()
             expect(page.get_by_role("heading", name="Routines to confirm")).to_be_visible()
             page.get_by_role("button", name="Grant access").click()
+            page.get_by_label("Link label").fill(view_link["label"])
+            page.get_by_role("button", name="Create private view link").click()
+            reveal = page.get_by_role("dialog", name="Private view link")
+            link = reveal.get_by_label("Link to copy")
+            expect(link).to_have_value(url + "#view=" + VIEW_TOKEN)
+            share_url = link.input_value()
+            reveal.get_by_role("button", name="Done").click()
+            expect(page.locator("#private-link-url")).to_have_value("")
+            # Separate browser context with no login or browser storage.
+            viewer = browser.new_context(viewport=size)
+            viewer.add_init_script("""const fetchShared = window.fetch.bind(window);
+              window.fetch = (url, options) => fetchShared(
+                String(url).replace("https://lqbvvpfvpxwmjzjdefhf.supabase.co", location.origin), options);
+            """)
+            shared_page = viewer.new_page()
+            shared_page.goto(share_url)
+            expect(shared_page.get_by_text("Read-only workout view")).to_be_visible()
+            expect(shared_page.get_by_role("heading", name="Workout history")).to_be_visible()
+            expect(shared_page.get_by_role("button", name="Manage", exact=True)).to_be_hidden()
+            expect(shared_page.get_by_role("button", name="Review", exact=True)).to_be_hidden()
+            shared_page.get_by_role("button", name="Push 7.1", exact=False).first.click()
+            expect(shared_page.get_by_role("img", name="Heart-rate trend", exact=False)).to_be_visible()
+            expect(shared_page.get_by_role("button", name="Save review")).to_be_hidden()
+            shared_page.get_by_role("button", name="Close workout details").click()
+            page.get_by_role("button", name="Revoke link for Test coach").click()
+            expect(page.get_by_role("button", name="Revoke link for Test coach")).to_be_hidden()
+            shared_page.get_by_role("button", name="Refresh", exact=True).click()
+            expect(shared_page.get_by_text("This private view link is invalid or has been revoked.")).to_be_visible()
+            expect(shared_page.get_by_role("heading", name="Workout history")).to_be_hidden()
+            assert shared_page.url == url
+            assert shared_page.evaluate("localStorage.length === 0")
+            viewer.close()
         page.get_by_role("button", name="Tracker", exact=True).click()
         page.get_by_role("button", name="Cardio", exact=True).click()
         expect(page.get_by_role("button", name="Stair Climbing", exact=False)).to_be_visible()

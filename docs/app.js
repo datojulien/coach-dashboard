@@ -13,6 +13,7 @@ const sharedPagesOrigin = location.hostname.endsWith(".github.io");
 const storageFor = (key) => key === storageKey && sharedPagesOrigin ? sessionStorage : localStorage;
 const redirect = new URL("./", location.href).href;
 let session = null;
+let viewToken = null;
 let data = null;
 let tab = "tracker";
 let filter = "all";
@@ -43,10 +44,13 @@ function saveSession(next) {
   session = next;
   store(storageKey, next);
 }
-function clear(message = "") {
+function clear(message = "", keepAccount = false) {
   generation++;
-  saveSession(null);
-  store(verifierKey, null);
+  if (!keepAccount) {
+    saveSession(null);
+    store(verifierKey, null);
+  }
+  viewToken = null;
   data = null;
   activeLoad = null;
   lastCheck = 0;
@@ -62,10 +66,23 @@ function clear(message = "") {
   $("callback-transfer").hidden = true;
   $("link-help").open = false;
   $("notice").textContent = $("sync-state").textContent = $("refresh-state").textContent = "";
-  for (const id of ["detail", "summary-dialog"]) if ($(id).open) $(id).close();
+  $("private-link-url").value = "";
+  for (const id of ["detail", "summary-dialog", "private-link-dialog"]) if ($(id).open) $(id).close();
   $("app").hidden = $("resume").hidden = $("signout").hidden = true;
+  $("signout").textContent = "Sign out";
   $("login").hidden = false;
   $("login-message").textContent = message;
+}
+
+function closePrivateView(message = "") {
+  history.replaceState(null, "", new URL(redirect).pathname);
+  clear(message, true);
+  if (!message && session) load();
+}
+
+function accessLost(message) {
+  if (viewToken) closePrivateView(message);
+  else clear(message);
 }
 
 async function request(action, body = {}, token = session?.access_token) {
@@ -115,9 +132,11 @@ function freshSync() {
   $("refresh-state").textContent = "Page refreshed " + stamp(data.fetched_at) + " MYT";
 }
 async function load() {
-  if (!session) return false;
+  if (!session && !viewToken) return false;
   if (activeLoad) return activeLoad;
   const active = generation;
+  const shared = viewToken;
+  $("signout").textContent = shared ? "Close view" : "Sign out";
   $("refresh").disabled = true;
   if (!data) {
     $("login").hidden = $("resume-retry").hidden = true;
@@ -127,12 +146,15 @@ async function load() {
   lastCheck = Date.now();
   const operation = (async () => {
     try {
-      const result = await api("dashboard");
+      const result = shared ? await request("view_dashboard", {}, shared) : await api("dashboard");
       if (active !== generation) return false;
       data = result;
       if (!month) month = localDay(new Date()).slice(0, 7);
+      if (shared) tab = "tracker";
       if (data.role !== "owner" && tab === "manage") tab = "tracker";
       document.querySelector('[data-tab="manage"]').hidden = data.role !== "owner";
+      $("view-mode").hidden = !shared;
+      $("tabs").hidden = Boolean(shared);
       $("login").hidden = $("resume").hidden = true;
       $("app").hidden = $("signout").hidden = false;
       $("notice").textContent = "";
@@ -141,7 +163,7 @@ async function load() {
       return true;
     } catch (error) {
       if (active !== generation) return false;
-      if (error.status === 401 || error.status === 403) clear(error.message);
+      if (error.status === 401 || error.status === 403) accessLost(error.message);
       else if (data) $("notice").textContent = "Refresh failed. Showing the last data loaded in this tab.";
       else {
         $("resume-status").textContent = "Couldn’t open your training log. Check your connection and try again.";
@@ -326,6 +348,14 @@ function manage() {
       ${data.members.map((m) => `<div class="manage-row"><strong>${safe(m.email)}</strong>
         <button class="action ${m.enabled ? "danger" : ""}" data-member="${safe(m.email)}" data-enable="${!m.enabled}">
           ${m.enabled ? "Revoke" : "Restore"}</button></div>`).join("")}</section>
+    <section class="panel"><h3>Private view links</h3>
+      <p class="notice">Anyone with a link can view your workouts. Create a separate link for each person so you can revoke access individually.</p>
+      <form id="private-link-form"><label for="private-link-label">Link label</label>
+        <input id="private-link-label" name="label" type="text" required maxlength="48" placeholder="My coach">
+        <button class="primary">Create private view link</button></form>
+      ${(data.view_links || []).map((link) => `<div class="manage-row"><div><strong>${safe(link.label)}</strong>
+        <small>Created ${stamp(link.created_at)} MYT</small></div>
+        <button class="action danger" data-view-link-id="${safe(link.id)}" aria-label="Revoke link for ${safe(link.label)}">Revoke</button></div>`).join("")}</section>
     <section class="panel"><h3>Routines to confirm</h3><p class="notice">Approve a routine only after your coach has assigned it.</p>
       ${data.candidates.length ? data.candidates.map((r) => row(r, false)).join("") : '<p class="empty">No candidate routines.</p>'}
       <details><summary>Approved routines (${data.routines?.length ?? 0})</summary>${(data.routines || []).map((r) => row(r, true)).join("")}</details>
@@ -409,7 +439,7 @@ function heartRateChart(points) {
 async function loadAppleEffort(id, target) {
   const active = generation;
   try {
-    const effort = await api("apple_effort", { id });
+    const effort = viewToken ? await request("view_apple_effort", { id }, viewToken) : await api("apple_effort", { id });
     if (active !== generation || !target.isConnected) return;
     const chart = heartRateChart(effort.graph_points || []);
     const zones = effort.zone_seconds;
@@ -423,7 +453,7 @@ async function loadAppleEffort(id, target) {
         (chart ? '<p class="notice">There isn’t enough heart-rate or zone data to estimate time in zones.</p>' : ""));
   } catch (error) {
     if (active !== generation || !target.isConnected) return;
-    if (error.status === 401 || (error.status === 403 && error.message === "Access not authorised")) clear(error.message);
+    if (error.status === 401 || (error.status === 403 && (viewToken || error.message === "Access not authorised"))) accessLost(error.message);
     else target.textContent = "The heart-rate trend couldn’t load. Reopen the workout to try again.";
   }
 }
@@ -454,7 +484,7 @@ function detail(id) {
         ${cells.map(({ field, render }) => `<td>${safe(set[field] == null ? "—" : render ? render(set[field]) : set[field])}</td>`).join("")}</tr>`).join("")}
       </tbody></table></section>`;
   }).join("");
-  const review = s.category === "coach" ? `<section class="detail-section"><h3>Coach feedback</h3>
+  const review = s.category === "coach" && !viewToken ? `<section class="detail-section"><h3>Coach feedback</h3>
     ${s.review?.reviewed_at ? `<p class="muted">Reviewed ${stamp(s.review.reviewed_at)} MYT</p>` : ""}
     <form id="review-form" data-id="${safe(id)}"><label for="feedback">Notes</label>
       <textarea id="feedback" maxlength="2000" placeholder="Technique or next steps">${safe(s.review?.feedback)}</textarea>
@@ -489,12 +519,13 @@ async function change(button, action, body, id) {
   button.disabled = true;
   const active = generation;
   try {
-    await api(action, body);
+    const result = await api(action, body);
     const refreshed = await load();
     if (active !== generation) return;
     if (id && refreshed) detail(id);
     const target = id ? $("detail-status") : $("notice");
     if (target) target.textContent = refreshed ? "Saved." : "Saved. The page couldn’t refresh.";
+    return result;
   } catch (error) {
     if (active !== generation) return;
     if (error.status === 401 || (error.status === 403 && error.message === "Access not authorised")) clear(error.message);
@@ -562,6 +593,7 @@ $("copy-sign-in").onclick = async () => {
   }
 };
 $("signout").onclick = () => {
+  if (viewToken) return closePrivateView();
   const access = session?.access_token;
   clear("Signed out.");
   if (access) request("logout", {}, access).catch(() => {});
@@ -573,6 +605,21 @@ $("detail").addEventListener("close", () => {
   $("detail-title").textContent = $("detail-date").textContent = "";
 });
 $("summary-dialog").addEventListener("close", () => { $("summary-text").value = ""; });
+$("private-link-dialog").addEventListener("close", () => {
+  $("private-link-url").value = "";
+  $("private-link-status").textContent = "";
+});
+$("copy-private-link").onclick = async () => {
+  const field = $("private-link-url");
+  try {
+    await navigator.clipboard.writeText(field.value);
+    $("private-link-status").textContent = "Link copied.";
+  } catch {
+    field.focus();
+    field.select();
+    $("private-link-status").textContent = "Copy the selected link.";
+  }
+};
 $("tabs").addEventListener("click", (event) => {
   const button = event.target.closest("[data-tab]");
   if (!button || button.hidden) return;
@@ -597,6 +644,7 @@ $("content").addEventListener("click", (event) => {
   } else if (button.id === "copy") copySummary();
   else if (button.dataset.routine) change(button, "approve", { routine_id: button.dataset.routine, enabled: button.dataset.enable === "true" });
   else if (button.dataset.member) change(button, "member", { email: button.dataset.member, enabled: button.dataset.enable === "true" });
+  else if (button.dataset.viewLinkId) change(button, "revoke_view_link", { id: button.dataset.viewLinkId });
 });
 $("content").addEventListener("change", (event) => {
   if (event.target.id === "month") {
@@ -608,7 +656,17 @@ $("content").addEventListener("change", (event) => {
   render();
   $(event.target.id)?.focus();
 });
-$("content").addEventListener("submit", (event) => {
+$("content").addEventListener("submit", async (event) => {
+  if (data?.role !== "owner") return;
+  if (event.target.id === "private-link-form") {
+    event.preventDefault();
+    const created = await change(event.submitter, "create_view_link", { label: $("private-link-label").value });
+    if (created?.url) {
+      $("private-link-url").value = created.url;
+      $("private-link-dialog").showModal();
+    }
+    return;
+  }
   if (event.target.id !== "member-form") return;
   event.preventDefault();
   change(event.submitter, "member", { email: $("coach-email").value, enabled: true });
@@ -623,10 +681,12 @@ $("detail-body").addEventListener("submit", (event) => {
   }
 });
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && session && Date.now() - lastCheck > 120000) load();
+  if (!document.hidden && (session || viewToken) && Date.now() - lastCheck > 120000) load();
 });
 addEventListener("storage", (event) => {
-  if (event.key === storageKey && !event.newValue) clear("Signed out.");
+  if (event.key !== storageKey || event.newValue) return;
+  if (viewToken) session = null;
+  else clear("Signed out.");
 });
 
 async function handleCallback() {
@@ -646,6 +706,21 @@ async function handleCallback() {
 try { sessionStorage.removeItem("training-room-session-v1"); } catch { /* Older portal storage may be unavailable. */ }
 $("remember-device").hidden = sharedPagesOrigin;
 session = stored(storageKey);
-addEventListener("hashchange", handleCallback);
-if (!await handleCallback() && session) await load();
+async function openAddress() {
+  const view = new URLSearchParams(location.hash.slice(1)).get("view");
+  if (view !== null) {
+    clear("", true);
+    if (sharedPagesOrigin || !/^trv_[A-Za-z0-9_-]{43}$/.test(view)) {
+      closePrivateView("This private view link is invalid. Ask the owner for a new link.");
+      return;
+    }
+    viewToken = view;
+    await load();
+    return;
+  }
+  if (viewToken) clear("", true);
+  if (!await handleCallback() && session) await load();
+}
+addEventListener("hashchange", openAddress);
+await openAddress();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});

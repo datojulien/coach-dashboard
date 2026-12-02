@@ -37,4 +37,8 @@ On iPhone, open the custom address in Safari and choose **Share → Add to Home 
 
 Tracker groups workouts Monday through Sunday in Malaysia time. Tap a lime tile to show that day’s workouts or select **Show full month** to clear the day filter. The WhatsApp summary uses the selected month or day and category. A week that crosses months appears in both with the relevant days.
 
+## Private view links
+
+As the owner, open **Manage → Private view links**, enter a label and select **Create private view link**. Copy the URL when it appears and share it privately. The recipient can bookmark it and open Tracker and workout details directly in any browser. Anyone with the URL can use it until you revoke it. The app does not save the link in browser storage. Use a separate link for each person. To stop access on the next request, select **Revoke** next to that label. Account management and coach feedback require a signed-in account.
+
 Open a cardio or strength workout to see its recorded Apple Health metrics. A matched strength workout combines its Hevy sets with Apple Health heart rate and active energy on one entry. The chart uses dashed lines to connect recorded readings across gaps of up to five minutes. Longer gaps and gaps at the start or end stay open. Zone times and recorded coverage use the original data.
