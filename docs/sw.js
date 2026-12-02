@@ -1,8 +1,9 @@
 // An explicit same-origin shell allowlist keeps credentials, callbacks and all API data out of Cache Storage.
 const prefix = "training-room-shell-" + new URL(self.registration.scope).pathname + "-";
-const cacheName = prefix + "v7";
+const cacheName = prefix + "v8";
 const shell = ["./", "./index.html", "./app.js", "./model.mjs", "./style.css", "./manifest.webmanifest",
-  "./icon.svg", "./icons.svg", "./apple-touch-icon.png", "./icon-192.png", "./icon-512.png"];
+  "./icons.svg", "./track-club-48.png", "./track-club-180.png", "./track-club-192.png",
+  "./track-club-512.png", "./barlow-condensed.woff2", "./manrope.woff2"];
 const urls = new Set(shell.map((path) => new URL(path, self.registration.scope).href));
 const home = new URL("./", self.registration.scope).href;
 

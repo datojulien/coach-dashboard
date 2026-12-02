@@ -1,7 +1,7 @@
 import {
   categories, counts, currentWeek, distance, duration, exerciseHistory, formatDay, inMonth, inWeek,
-  labels, latestProgrammes, localDay, monthsBetween, monthTitle, name, splitOf,
-  weeksBetween, weeksOfMonth, weekTitle, whatsappSummary, zone,
+  labels, latestProgrammes, localDay, monthsBetween, monthTitle, name, plus, splitOf,
+  weekOf, weeksBetween, weeksOfMonth, weekTitle, whatsappSummary, zone,
 } from "./model.mjs";
 
 const endpoint = "https://lqbvvpfvpxwmjzjdefhf.supabase.co/functions/v1/coach-portal";
@@ -17,6 +17,7 @@ let data = null;
 let tab = "tracker";
 let filter = "all";
 let month = "";
+let activeDay = "";
 let exercise = "";
 let activeLoad;
 let generation = 0;
@@ -52,6 +53,7 @@ function clear(message = "") {
   tab = "tracker";
   filter = "all";
   month = "";
+  activeDay = "";
   exercise = "";
   $("content").replaceChildren();
   $("detail-body").replaceChildren();
@@ -173,6 +175,25 @@ function workoutRow(workout) {
     ${status}<span class="chev">${icon("arrow")}</span></button>`;
 }
 
+function weekStrip(week, today, sessions) {
+  const dayCounts = new Map();
+  for (const session of sessions) {
+    const day = localDay(session.date);
+    dayCounts.set(day, (dayCounts.get(day) ?? 0) + 1);
+  }
+  return `<ul class="week-strip" aria-label="Workout days this week">${Array.from({ length: 7 }, (_, offset) => {
+    const day = plus(week, offset);
+    const count = dayCounts.get(day);
+    const dateLabel = formatDay(day, { weekday: "long", month: "short", day: "numeric" });
+    const tile = `<span aria-hidden="true">${formatDay(day, { weekday: "short" })}</span><strong aria-hidden="true">${Number(day.slice(-2))}</strong>`;
+    const current = day === today ? ' aria-current="date"' : "";
+    return count
+      ? `<li><button class="week-day recorded" data-day="${day}" aria-pressed="${day === activeDay}"${current}
+          aria-label="${dateLabel}, ${count} ${count === 1 ? "workout" : "workouts"}">${tile}</button></li>`
+      : `<li><span class="week-day"${current}>${tile}<span class="visually-hidden">${dateLabel}, no workouts</span></span></li>`;
+  }).join("")}</ul>`;
+}
+
 function tracker() {
   const now = currentWeek();
   const today = localDay(new Date());
@@ -180,24 +201,28 @@ function tracker() {
   const byCategory = counts(weekly);
   const coveredMonths = monthsBetween(data.history_start, today).reverse();
   if (!coveredMonths.includes(month)) month = coveredMonths[0];
-  const monthly = data.sessions.filter((s) => inMonth(s, month));
-  const weeks = weeksOfMonth(month, today, data.history_start).reverse();
+  const history = data.sessions.filter((s) =>
+    (activeDay ? localDay(s.date) === activeDay : inMonth(s, month)) && (filter === "all" || s.category === filter));
+  const weeks = activeDay ? [weekOf(activeDay)] : weeksOfMonth(month, today, data.history_start).reverse();
   return `<section class="week-summary">
-    <div class="week-summary-head"><div><h2>This week</h2><p>${weekTitle(now)}</p></div>
-      <p class="week-total"><strong>${weekly.length}</strong> ${weekly.length === 1 ? "workout" : "workouts"}</p></div>
-    <dl class="week-counts">${categories.map((k) =>
-      `<div><dt class="${k}">${icon(k)}${labels[k]}</dt><dd>${byCategory[k]}</dd></div>`).join("")}</dl>
+    <div class="week-band"><h2>This week</h2>
+      <p>${weekTitle(now)} · ${weekly.length} ${weekly.length === 1 ? "workout" : "workouts"}</p>
+      ${weekStrip(now, today, weekly)}</div>
+    <dl class="week-counts">${["coach", "cardio", "independent"].map((k) =>
+      `<div class="${k}"><dt>${labels[k]}</dt><dd>${byCategory[k]}</dd></div>`).join("")}</dl>
   </section>
   <section aria-labelledby="history">
-    <div class="history-head"><h2 id="history">Workout history</h2><span class="muted">${monthly.length} ${monthly.length === 1 ? "workout" : "workouts"}</span></div>
+    <div class="history-head"><h2 id="history">Workout history</h2><span class="muted">${history.length} ${history.length === 1 ? "workout" : "workouts"}</span></div>
     <div class="toolbar"><select id="month" aria-label="Choose month">${coveredMonths.map((m) =>
       `<option value="${m}" ${m === month ? "selected" : ""}>${monthTitle(m)}</option>`).join("")}</select>
       <button id="copy" class="action">Copy summary</button></div>
     <div class="filters" aria-label="Workout category">${["all", ...categories].map((k) =>
       `<button data-filter="${k}" aria-pressed="${k === filter}">${labels[k] || "All"}</button>`).join("")}</div>
+    ${activeDay ? '<button id="clear-day" class="quiet clear-day">Show full month</button>' : ""}
     ${weeks.map((week) => {
-      const list = monthly.filter((s) => inWeek(s, week) && (filter === "all" || s.category === filter));
-      return `<section class="panel week"><div class="week-head"><h3>${weekTitle(week)}</h3>
+      const list = history.filter((s) => inWeek(s, week));
+      const title = activeDay ? formatDay(activeDay, { weekday: "long", day: "numeric", month: "short" }) : weekTitle(week);
+      return `<section class="panel week"><div class="week-head"><h3>${title}</h3>
         <span class="muted">${list.length} ${list.length === 1 ? "workout" : "workouts"}</span></div>
         ${list.length ? list.map(workoutRow).join("") : '<p class="empty">No workouts recorded.</p>'}</section>`;
     }).join("")}
@@ -329,7 +354,7 @@ function appleHealthPanel(workout) {
     ["Peak heart rate", apple.maximum_hr_bpm, "bpm"],
     ["Active energy", apple.active_energy_kcal, "kcal"],
   ].filter(([, value]) => Number.isFinite(value) && value > 0);
-  return `<section class="detail-section" aria-labelledby="apple-health-title">
+  return `<section class="detail-section apple-health" aria-labelledby="apple-health-title">
     <h3 id="apple-health-title">Apple Health</h3>
     ${apple.is_indoor == null ? "" : `<p class="muted">${apple.is_indoor ? "Indoor workout" : "Outdoor workout"}</p>`}
     ${metrics.length ? `<dl class="metrics">${metrics.map(([label, value, unit]) =>
@@ -428,7 +453,7 @@ function detail(id) {
 }
 
 async function copySummary() {
-  const summary = whatsappSummary(data.sessions, month, localDay(new Date()), filter, data.history_start);
+  const summary = whatsappSummary(data.sessions, month, localDay(new Date()), filter, data.history_start, activeDay);
   try {
     await navigator.clipboard.writeText(summary);
     if ($("copy")) $("copy").textContent = "Copied";
@@ -533,12 +558,21 @@ $("content").addEventListener("click", (event) => {
     filter = button.dataset.filter;
     render();
     $("content").querySelector(`[data-filter="${filter}"]`).focus();
+  } else if (button.dataset.day || button.id === "clear-day") {
+    const day = button.dataset.day || activeDay;
+    activeDay = day === activeDay ? "" : day;
+    if (activeDay) month = activeDay.slice(0, 7);
+    render();
+    $("content").querySelector(`[data-day="${day}"]`)?.focus({ preventScroll: true });
   } else if (button.id === "copy") copySummary();
   else if (button.dataset.routine) change(button, "approve", { routine_id: button.dataset.routine, enabled: button.dataset.enable === "true" });
   else if (button.dataset.member) change(button, "member", { email: button.dataset.member, enabled: button.dataset.enable === "true" });
 });
 $("content").addEventListener("change", (event) => {
-  if (event.target.id === "month") month = event.target.value;
+  if (event.target.id === "month") {
+    month = event.target.value;
+    activeDay = "";
+  }
   else if (event.target.id === "exercise") exercise = event.target.value;
   else return;
   render();

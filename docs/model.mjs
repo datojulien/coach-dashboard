@@ -113,18 +113,20 @@ export function latestProgrammes(routines, sessions) {
   });
 }
 
-export function whatsappSummary(sessions, yearMonth, end, filter, start) {
+export function whatsappSummary(sessions, yearMonth, end, filter, start, day = "") {
   const visible = filter === "all" ? categories : [filter];
-  const selected = sessions.filter((s) => inMonth(s, yearMonth));
+  const selected = sessions.filter((s) => day ? localDay(s.date) === day : inMonth(s, yearMonth));
   const headings = { coach: "Coach workouts", independent: "Independent workouts", cardio: "Cardio" };
-  const sections = weeksOfMonth(yearMonth, end, start).map((week, index) => {
+  const weeks = day ? [weekOf(day)] : weeksOfMonth(yearMonth, end, start);
+  const sections = weeks.map((week, index) => {
     const groups = visible.map((category) => {
       const lines = selected.filter((s) => inWeek(s, week) && s.category === category)
         .sort((a, b) => a.date.localeCompare(b.date))
         .map((s) => "• " + name(s.title).replace(/[\r\n]/g, " ") + " ✅ " + formatDay(localDay(s.date)));
       return `*${headings[category]}*\n${lines.length ? lines.join("\n") : "• None recorded"}`;
     });
-    return `*Week ${index + 1} · ${weekTitle(week)}*\n\n${groups.join("\n\n")}`;
+    const title = day ? formatDay(day, { weekday: "long", day: "numeric", month: "short" }) : `Week ${index + 1} · ${weekTitle(week)}`;
+    return `*${title}*\n\n${groups.join("\n\n")}`;
   });
   return `*Training Tracker*\n${monthTitle(yearMonth)}\n\n${sections.join("\n\n")}`;
 }

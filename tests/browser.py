@@ -160,8 +160,31 @@ def check_site(browser, size, color, out, url, server):
             page.get_by_role("button", name="Manage")).to_be_hidden()
         assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
         assert page.evaluate("matchMedia('(prefers-color-scheme: dark)').matches") == (color == "dark")
+        assert page.evaluate("""async () => {
+          await document.fonts.ready;
+          return [...document.fonts].filter(font => font.status === 'loaded').length === 2;
+        }""")
         if out and size["width"] == 390:
             page.screenshot(path=str(out / f"training-room-tracker-{color}.png"))
+
+        assert page.locator(".week-strip > li").count() == 7
+        recorded_day = page.locator("button.week-day[aria-current=date]")
+        expect(recorded_day).to_have_attribute("aria-pressed", "false")
+        recorded_day.click()
+        expect(recorded_day).to_have_attribute("aria-pressed", "true")
+        expect(page.locator(".week .workout")).to_have_count(3)
+        if browser.browser_type.name == "chromium":
+            page.get_by_role("button", name="Copy summary").click()
+            expect(page.get_by_role("button", name="Copied", exact=True)).to_be_visible()
+            copied = page.evaluate("navigator.clipboard.readText()")
+            assert "Stair Climbing" in copied and "Pull 7.1" not in copied
+        page.get_by_role("button", name="Cardio", exact=True).click()
+        expect(page.locator(".week .workout")).to_have_count(1)
+        page.get_by_role("button", name="Show full month").click()
+        expect(recorded_day).to_have_attribute("aria-pressed", "false")
+        expect(recorded_day).to_be_focused()
+        expect(page.get_by_role("button", name="Cardio", exact=True)).to_have_attribute("aria-pressed", "true")
+        page.get_by_role("button", name="All", exact=True).click()
 
         page.get_by_role("button", name="Push 7.1", exact=False).first.click()
         expect(page.get_by_role("heading", name="Apple Health")).to_be_visible()
@@ -237,14 +260,20 @@ def check_site(browser, size, color, out, url, server):
 
         manifest = page.request.get(url + "manifest.webmanifest").json()
         assert manifest["display"] == "standalone"
-        for path, size_px in (("apple-touch-icon.png", 180), ("icon-192.png", 192), ("icon-512.png", 512)):
+        assert manifest["theme_color"] == "#223bbf"
+        assert {icon["src"]: icon["purpose"] for icon in manifest["icons"]} == {
+            "track-club-192.png": "any", "track-club-512.png": "any maskable",
+        }
+        assert page.locator('link[rel="apple-touch-icon"]').get_attribute("href") == "track-club-180.png"
+        for size_px in (48, 180, 192, 512):
+            path = f"track-club-{size_px}.png"
             resource = page.request.get(url + path)
-            assert resource.ok and int.from_bytes(resource.body()[16:20], "big") == size_px
+            assert resource.ok and resource.body()[16:24] == size_px.to_bytes(4, "big") * 2
         assert page.evaluate("""async () => {
           if (!('serviceWorker' in navigator)) return false;
           await navigator.serviceWorker.ready;
           const entries = (await Promise.all((await caches.keys()).map(async key => (await caches.open(key)).keys()))).flat();
-          return entries.length === 11 && entries.every(entry =>
+          return entries.length === 13 && entries.every(entry =>
             entry.url.startsWith(location.origin) && !entry.url.includes('?') && !entry.url.includes('/functions/'));
         }""")
         if browser.browser_type.name == "chromium":
