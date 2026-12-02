@@ -8,6 +8,9 @@ const endpoint = "https://lqbvvpfvpxwmjzjdefhf.supabase.co/functions/v1/coach-po
 const $ = (id) => document.getElementById(id);
 const storageKey = "training-room-session-v2";
 const verifierKey = "training-room-pkce-v1";
+// Project Pages sites share an origin. Persistent sessions are for the dedicated origin.
+const sharedPagesOrigin = location.hostname.endsWith(".github.io");
+const storageFor = (key) => key === storageKey && sharedPagesOrigin ? sessionStorage : localStorage;
 const redirect = new URL("./", location.href).href;
 let session = null;
 let data = null;
@@ -27,12 +30,12 @@ const stamp = (date) => date
   : null;
 
 function stored(key) {
-  try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
+  try { return JSON.parse(storageFor(key).getItem(key)); } catch { return null; }
 }
 function store(key, value) {
   try {
-    if (value == null) localStorage.removeItem(key);
-    else localStorage.setItem(key, JSON.stringify(value));
+    if (value == null) storageFor(key).removeItem(key);
+    else storageFor(key).setItem(key, JSON.stringify(value));
   } catch { /* The active tab can still authenticate if storage is unavailable. */ }
 }
 function saveSession(next) {
@@ -165,7 +168,7 @@ function tracker() {
   const coveredMonths = monthsBetween(data.history_start, today).reverse();
   if (!coveredMonths.includes(month)) month = coveredMonths[0];
   const monthly = data.sessions.filter((s) => inMonth(s, month));
-  const weeks = weeksOfMonth(month, today).reverse();
+  const weeks = weeksOfMonth(month, today, data.history_start).reverse();
   return `<section class="week-summary">
     <div class="week-summary-head"><div><h2>This week</h2><p>${weekTitle(now)}</p></div>
       <p class="week-total"><strong>${weekly.length}</strong> ${weekly.length === 1 ? "workout" : "workouts"}</p></div>
@@ -216,8 +219,11 @@ function progress() {
   const sessions = data.sessions;
   const today = localDay(new Date());
   const weeks = weeksBetween(data.history_start, today);
-  const weekly = weeks.slice(-8).map((w) => ({
-    title: weekTitle(w), short: formatDay(w, { day: "numeric" }), sessions: sessions.filter((s) => inWeek(s, w)),
+  const recentWeeks = weeks.slice(-8);
+  const weekly = recentWeeks.map((w, index) => ({
+    title: weekTitle(w),
+    short: formatDay(w, index === 0 || recentWeeks[index - 1].slice(0, 7) !== w.slice(0, 7) ? undefined : { day: "numeric" }),
+    sessions: sessions.filter((s) => inWeek(s, w)),
   }));
   const monthly = monthsBetween(data.history_start, today).slice(-6).map((m) => ({
     title: monthTitle(m), short: formatDay(m + "-01", { month: "short" }), sessions: sessions.filter((s) => inMonth(s, m)),
@@ -340,7 +346,7 @@ function detail(id) {
 }
 
 async function copySummary() {
-  const summary = whatsappSummary(data.sessions, month, localDay(new Date()), filter);
+  const summary = whatsappSummary(data.sessions, month, localDay(new Date()), filter, data.history_start);
   try {
     await navigator.clipboard.writeText(summary);
     if ($("copy")) $("copy").textContent = "Copied";
@@ -377,11 +383,11 @@ function urlToken(bytes) {
 async function completeSignIn(url) {
   const home = new URL(redirect);
   if (url.origin !== home.origin || url.pathname !== home.pathname) throw new Error("Paste a callback from this Training Room address.");
-  const code = url.searchParams.get("code");
+  const code = new URLSearchParams(url.hash.slice(1)).get("code") ?? url.searchParams.get("code");
   if (!code || !/^[\w-]{20,128}$/.test(code)) throw new Error("That callback is invalid. Request a new sign-in link.");
   const verifier = stored(verifierKey);
   if (!verifier || Date.now() > verifier.until) {
-    $("callback-copy").value = redirect + "?code=" + encodeURIComponent(code);
+    $("callback-copy").value = redirect + "#code=" + encodeURIComponent(code);
     $("callback-copy").hidden = false;
     throw new Error("Finish signing in where you requested the link. Copy this callback and paste it under sign-in help there.");
   }
@@ -401,10 +407,10 @@ $("login-form").addEventListener("submit", async (event) => {
   try {
     const verifier = urlToken(crypto.getRandomValues(new Uint8Array(32)));
     const challenge = urlToken(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
-    store(verifierKey, { value: verifier, until: Date.now() + 3600000 });
+    store(verifierKey, { value: verifier, until: Date.now() + 30 * 60 * 1000 });
     if (!stored(verifierKey)) throw new Error("Allow browser storage to use email sign-in.");
     await request("login", { email: $("email").value, redirect, challenge }, null);
-    $("login-message").textContent = "If your address is approved, look for a sign-in link in your inbox or spam folder.";
+    $("login-message").textContent = "If your address is approved, look for the latest sign-in link in your inbox or spam folder. Delivery can take a minute or two.";
   } catch (error) {
     $("login-message").textContent = error.message;
   } finally { button.disabled = false; }
@@ -477,17 +483,24 @@ addEventListener("storage", (event) => {
   if (event.key === storageKey && !event.newValue) clear("Signed out.");
 });
 
-const callback = new URL(location.href);
-try { sessionStorage.removeItem("training-room-session-v1"); } catch { /* Older portal storage may be unavailable. */ }
-session = stored(storageKey);
-if (callback.search || callback.hash) {
+async function handleCallback() {
+  const callback = new URL(location.href);
+  const fragment = new URLSearchParams(callback.hash.slice(1));
+  if (!callback.searchParams.has("code") && !fragment.has("code") &&
+      !callback.searchParams.has("error") && !fragment.has("error")) return false;
   history.replaceState(null, "", new URL(redirect).pathname);
-  if (callback.searchParams.has("code")) {
+  if (callback.searchParams.has("code") || fragment.has("code")) {
     try { await completeSignIn(callback); } catch (error) { $("login-message").textContent = error.message; }
-  } else if (callback.searchParams.has("error") || new URLSearchParams(callback.hash.slice(1)).has("error")) {
+  } else {
     $("login-message").textContent = "This sign-in link is invalid or expired. Request a new one.";
   }
-} else if (session) {
+  return true;
+}
+
+try { sessionStorage.removeItem("training-room-session-v1"); } catch { /* Older portal storage may be unavailable. */ }
+session = stored(storageKey);
+addEventListener("hashchange", handleCallback);
+if (!await handleCallback() && session) {
   $("login-message").textContent = "Connecting…";
   await load();
 }

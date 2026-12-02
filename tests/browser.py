@@ -5,23 +5,41 @@ import functools
 import http.server
 import json
 import threading
-from datetime import date
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
-TODAY = date.today().isoformat()
-ENDPOINT = "**/functions/v1/coach-portal"
+TODAY = datetime.now(ZoneInfo("Asia/Kuala_Lumpur")).date()
+ENDPOINT = "/functions/v1/coach-portal"
 SESSION = {"access_token": "fixture-token", "refresh_token": "fixture-refresh"}
 
 
-def workout(id, title, category, **fields):
-    return {"id": id, "title": title, "category": category, "date": TODAY + "T06:00:00Z",
+def workout(id, title, category, days_ago=0, **fields):
+    day = (TODAY - timedelta(days=days_ago)).isoformat()
+    return {"id": id, "title": title, "category": category, "date": day + "T06:00:00Z",
             "sets": [], "source": "Hevy", "duration_s": 2700, "review": None, **fields}
 
 
 class SilentServer(http.server.SimpleHTTPRequestHandler):
+    def do_POST(self):
+        if self.path != ENDPOINT:
+            self.send_error(404)
+            return
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        result = self.server.api_callback(body)
+        if result is None:
+            self.close_connection = True
+            return
+        status, json_body = result
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(json.dumps(json_body).encode())
+
     def log_message(self, format, *args):
         pass
 
@@ -30,7 +48,7 @@ def exercise_fixture():
     return {"exercise": "Dumbbell Bench Press", "template": "bench", "index": 0, "kg": 34, "reps": 6, "rpe": 8}
 
 
-def check_site(browser, size, color, out, url):
+def check_site(browser, size, color, out, url, server):
     owner = size["width"] != 412
     context = browser.new_context(
         viewport=size, color_scheme=color, is_mobile=size["width"] < 450,
@@ -54,9 +72,11 @@ def check_site(browser, size, color, out, url):
     console_errors = []
     page.on("console", lambda message: console_errors.append(message.text) if message.type == "error" else None)
     role = "owner" if owner else "coach"
+    recent = datetime.now(ZoneInfo("Asia/Kuala_Lumpur"))
     fixtures = {
-        "role": role, "fetched_at": TODAY + "T07:00:00Z", "history_start": "2026-10-05",
-        "sync": {"hevy": TODAY + "T06:50:00Z", "apple_latest_record": TODAY + "T06:15:00Z"},
+        "role": role, "fetched_at": recent.isoformat(), "history_start": (TODAY - timedelta(days=56)).isoformat(),
+        "sync": {"hevy": (recent - timedelta(minutes=5)).isoformat(),
+                 "apple_latest_record": (recent - timedelta(minutes=35)).isoformat()},
         "members": [{"email": "coach@example.test", "enabled": True}] if owner else [],
         "candidates": [{"routine_id": "candidate", "title": "Pull 7.2"}] if owner else [],
         "routines": [{"routine_id": "routine-push", "title": "Push 7.1"}],
@@ -65,26 +85,22 @@ def check_site(browser, size, color, out, url):
                     sets=[{**exercise_fixture(), "kg": 20, "reps": 10, "warmup": True}, exercise_fixture()]),
             workout("2", "Full Body Circuit", "independent", sets=[exercise_fixture()]),
             workout("3", "Stair Climbing", "cardio"),
+            workout("4", "Pull 7.1", "coach", days_ago=9),
+            workout("5", "Indoor Cycling", "cardio", days_ago=10),
+            workout("6", "Full Body Strength", "independent", days_ago=19),
+            workout("7", "Legs 7.1", "coach", days_ago=25),
+            workout("8", "Walk", "cardio", days_ago=27),
+            workout("9", "Trail Run", "cardio", days_ago=43),
         ],
     }
     # Browser routes mock only the API. The actual stylesheet, JavaScript and service worker are served.
     mode = "normal"
     submitted = []
 
-    def intercept(route):
-        nonlocal mode
-        if route.request.method == "OPTIONS":
-            route.fulfill(status=204, headers={
-                "access-control-allow-origin": "*", "access-control-allow-headers": "content-type, authorization",
-                "access-control-allow-methods": "POST, OPTIONS",
-            })
-            return
-        body = route.request.post_data_json
+    def intercept(body):
         submitted.append(body["action"])
-        headers = {"access-control-allow-origin": "*", "cache-control": "no-store"}
         if mode == "offline":
-            route.abort()
-            return
+            return None
 
         status, result = 200, {"ok": True}
         if body["action"] == "login":
@@ -101,9 +117,9 @@ def check_site(browser, size, color, out, url):
             fixtures["sessions"][0]["review"] = {"reviewed": body["reviewed"], "feedback": body["feedback"]}
         elif body["action"] == "refresh":
             status, result = 401, {"error": "Request a new sign-in link"}
-        route.fulfill(status=status, headers=headers, json=copy.deepcopy(result))
+        return status, copy.deepcopy(result)
 
-    context.route(ENDPOINT, intercept)
+    server.api_callback = intercept
     try:
         page.goto(url)
         app = page.locator("#app")
@@ -112,22 +128,22 @@ def check_site(browser, size, color, out, url):
             page.screenshot(path=str(out / "training-room-login.png"))
         page.get_by_label("Email address").fill("owner@example.test" if owner else "coach@example.test")
         page.get_by_role("button", name="Send sign-in link").click()
-        expect(page.get_by_role("status").filter(has_text="look for a sign-in link")).to_be_visible()
+        expect(page.get_by_role("status").filter(has_text="look for the latest sign-in link")).to_be_visible()
         if browser.browser_type.name == "webkit":
             # Separate browser/PWA storage. Safari displays a pasteable PKCE callback.
             mail = browser.new_context()
             mail_page = mail.new_page()
-            mail_page.goto(url + "?code=fixture-auth-code-abcd")
+            mail_page.goto(url + "#code=fixture-auth-code-abcd")
             callback = mail_page.get_by_role("textbox", name="Link to copy into the home-screen app")
             expect(callback).to_be_visible()
-            expect(callback).to_have_value(url + "?code=fixture-auth-code-abcd")
+            expect(callback).to_have_value(url + "#code=fixture-auth-code-abcd")
             assert mail_page.url == url
             page.get_by_text("Sign-in help for the home-screen app").click()
             page.get_by_label("Callback link").fill(callback.input_value())
             page.get_by_role("button", name="Finish signing in").click()
             mail.close()
         else:
-            page.goto(url + "?code=fixture-auth-code-abcd")
+            page.goto(url + "#code=fixture-auth-code-abcd")
         expect(page.get_by_role("heading", name="This week")).to_be_visible()
         expect(page.get_by_text("Workout history")).to_be_visible()
         assert page.url == url
@@ -194,9 +210,13 @@ def check_site(browser, size, color, out, url):
         assert page.evaluate("""async () => {
           if (!('serviceWorker' in navigator)) return false;
           await navigator.serviceWorker.ready;
-          const entries = await (await caches.open("training-room-shell-v3")).keys();
-          return entries.length === 10 && entries.every(entry => entry.url.startsWith(location.origin) && !entry.url.includes('?'));
+          const entries = (await Promise.all((await caches.keys()).map(async key => (await caches.open(key)).keys()))).flat();
+          return entries.length === 11 && entries.every(entry =>
+            entry.url.startsWith(location.origin) && !entry.url.includes('?') && !entry.url.includes('/functions/'));
         }""")
+        if browser.browser_type.name == "chromium":
+            errors = context.new_cdp_session(page).send("Page.getInstallabilityErrors").get("installabilityErrors")
+            assert not errors, errors
     except AssertionError as error:
         raise AssertionError(f"{error}\nBrowser errors: {page_errors + console_errors}; requested: {submitted}\n"
                              f"Login status: {page.locator('#login-message').text_content()}") from error
@@ -220,7 +240,7 @@ def main():
         ):
             browser = getattr(browsers, engine).launch()
             try:
-                check_site(browser, {"width": width, "height": height}, color, args.screenshots, url)
+                check_site(browser, {"width": width, "height": height}, color, args.screenshots, url, server)
                 print(f"PASS {engine} {width}×{height} {color}")
             finally:
                 browser.close()

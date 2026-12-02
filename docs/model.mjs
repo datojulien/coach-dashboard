@@ -48,9 +48,9 @@ export function weeksBetween(start, end) {
 }
 export const inWeek = (session, week) => weekOf(localDay(session.date)) === week;
 export const inMonth = (session, month) => localDay(session.date).slice(0, 7) === month;
-export function weeksOfMonth(month, end) {
+export function weeksOfMonth(month, end, start = month + "-01") {
   const nextMonth = monthsBetween(month, plus(month + "-01", 35))[1];
-  return weeksBetween(month + "-01", [plus(nextMonth + "-01", -1), end].sort()[0]);
+  return weeksBetween([month + "-01", start].sort().at(-1), [plus(nextMonth + "-01", -1), end].sort()[0]);
 }
 export function counts(sessions) {
   const result = { coach: 0, independent: 0, cardio: 0 };
@@ -113,11 +113,11 @@ export function latestProgrammes(routines, sessions) {
   });
 }
 
-export function whatsappSummary(sessions, yearMonth, end, filter) {
+export function whatsappSummary(sessions, yearMonth, end, filter, start) {
   const visible = filter === "all" ? categories : [filter];
   const selected = sessions.filter((s) => inMonth(s, yearMonth));
   const headings = { coach: "Coach workouts", independent: "Independent workouts", cardio: "Cardio" };
-  const sections = weeksOfMonth(yearMonth, end).map((week, index) => {
+  const sections = weeksOfMonth(yearMonth, end, start).map((week, index) => {
     const groups = visible.map((category) => {
       const lines = selected.filter((s) => inWeek(s, week) && s.category === category)
         .sort((a, b) => a.date.localeCompare(b.date))
