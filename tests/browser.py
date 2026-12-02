@@ -190,9 +190,22 @@ def check_site(browser, size, color, out, url, server):
             copied = page.evaluate("navigator.clipboard.readText()")
             assert "Stair Climbing" in copied and "Push 7.1" not in copied
 
+        reopened = context.new_page()
+        reopened.goto(url)
+        expect(reopened.get_by_role("heading", name="This week")).to_be_visible()
+        expect(reopened.get_by_role("heading", name="Welcome back")).to_be_hidden()
+        assert submitted.count("login") == 1
+        reopened.close()
+
         mode = "offline"
         page.get_by_role("button", name="Refresh", exact=True).click()
         expect(page.get_by_text("Refresh failed.", exact=False)).to_be_visible()
+        page.reload()
+        expect(page.get_by_text("Couldn’t open your training log.", exact=False)).to_be_visible()
+        expect(page.get_by_role("heading", name="Welcome back")).to_be_hidden()
+        mode = "normal"
+        page.get_by_role("button", name="Try again").click()
+        expect(page.get_by_role("heading", name="This week")).to_be_visible()
         mode = "expired" if owner else "revoked"
         page.get_by_role("button", name="Refresh", exact=True).click()
         expect(page.get_by_role("heading", name="Welcome back")).to_be_visible()

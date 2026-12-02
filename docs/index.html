@@ -25,6 +25,7 @@
     <section id="login" class="panel login">
       <h2>Welcome back</h2>
       <p>Enter your approved email address to receive a sign-in link.</p>
+      <p id="remember-device" hidden>Training Room remembers this device after sign-in. Use Sign out on shared devices.</p>
       <form id="login-form">
         <label for="email">Email address</label>
         <input id="email" type="email" inputmode="email" required autocomplete="email" autocapitalize="off" spellcheck="false" maxlength="254" placeholder="you@example.com">
@@ -41,6 +42,10 @@
       </details>
       <textarea id="callback-copy" aria-label="Link to copy into the home-screen app" readonly hidden></textarea>
       <p id="login-message" role="status" class="status"></p>
+    </section>
+    <section id="resume" class="panel resume" aria-label="Opening Training Room" hidden>
+      <p id="resume-status" role="status">Opening your training log…</p>
+      <button id="resume-retry" class="action" hidden>Try again</button>
     </section>
     <section id="app" hidden>
       <div class="sync"><div><span id="sync-state" role="status"></span><small id="refresh-state"></small></div><button id="refresh" class="quiet">Refresh</button></div>

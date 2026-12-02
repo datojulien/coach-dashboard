@@ -61,7 +61,7 @@ function clear(message = "") {
   $("link-help").open = false;
   $("notice").textContent = $("sync-state").textContent = $("refresh-state").textContent = "";
   for (const id of ["detail", "summary-dialog"]) if ($(id).open) $(id).close();
-  $("app").hidden = $("signout").hidden = true;
+  $("app").hidden = $("resume").hidden = $("signout").hidden = true;
   $("login").hidden = false;
   $("login-message").textContent = message;
 }
@@ -117,6 +117,11 @@ async function load() {
   if (activeLoad) return activeLoad;
   const active = generation;
   $("refresh").disabled = true;
+  if (!data) {
+    $("login").hidden = $("resume-retry").hidden = true;
+    $("resume").hidden = $("signout").hidden = false;
+    $("resume-status").textContent = "Opening your training log…";
+  }
   lastCheck = Date.now();
   const operation = (async () => {
     try {
@@ -126,7 +131,7 @@ async function load() {
       if (!month) month = localDay(new Date()).slice(0, 7);
       if (data.role !== "owner" && tab === "manage") tab = "tracker";
       document.querySelector('[data-tab="manage"]').hidden = data.role !== "owner";
-      $("login").hidden = true;
+      $("login").hidden = $("resume").hidden = true;
       $("app").hidden = $("signout").hidden = false;
       $("notice").textContent = "";
       freshSync();
@@ -136,7 +141,10 @@ async function load() {
       if (active !== generation) return false;
       if (error.status === 401 || error.status === 403) clear(error.message);
       else if (data) $("notice").textContent = "Refresh failed. Showing the last data loaded in this tab.";
-      else $("login-message").textContent = "Training Room couldn’t connect. Reload this page to try again.";
+      else {
+        $("resume-status").textContent = "Couldn’t open your training log. Check your connection and try again.";
+        $("resume-retry").hidden = false;
+      }
       return false;
     } finally {
       if (active === generation) {
@@ -429,7 +437,7 @@ $("signout").onclick = () => {
   clear("Signed out.");
   if (access) request("logout", {}, access).catch(() => {});
 };
-$("refresh").onclick = load;
+$("refresh").onclick = $("resume-retry").onclick = load;
 $("close-detail").onclick = () => $("detail").close();
 $("detail").addEventListener("close", () => {
   $("detail-body").replaceChildren();
@@ -498,10 +506,8 @@ async function handleCallback() {
 }
 
 try { sessionStorage.removeItem("training-room-session-v1"); } catch { /* Older portal storage may be unavailable. */ }
+$("remember-device").hidden = sharedPagesOrigin;
 session = stored(storageKey);
 addEventListener("hashchange", handleCallback);
-if (!await handleCallback() && session) {
-  $("login-message").textContent = "Connecting…";
-  await load();
-}
+if (!await handleCallback() && session) await load();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
