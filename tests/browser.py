@@ -56,6 +56,8 @@ def check_site(browser, size, color, out, url, server):
     )
     if browser.browser_type.name == "chromium":
         context.grant_permissions(["clipboard-read", "clipboard-write"])
+    else:
+        context.add_init_script('Object.defineProperty(navigator, "standalone", {value: true})')
     # WebKit handles CORS preflights outside Playwright’s interception. Route
     # synthetic responses over loopback here; the live API test verifies CORS.
     context.add_init_script("""
@@ -141,18 +143,33 @@ def check_site(browser, size, color, out, url, server):
             page.screenshot(path=str(out / "training-room-login.png"))
         page.get_by_label("Email address").fill("owner@example.test" if owner else "coach@example.test")
         page.get_by_role("button", name="Send sign-in link").click()
-        expect(page.get_by_role("status").filter(has_text="look for the latest sign-in link")).to_be_visible()
+        expect(page.get_by_role("status").filter(has_text="open the latest sign-in link")).to_be_visible()
         if browser.browser_type.name == "webkit":
             # Separate browser/PWA storage. Safari displays a pasteable PKCE callback.
             mail = browser.new_context()
+            if color == "light":
+                mail.add_init_script("""Object.defineProperty(navigator, "clipboard", {value: {
+                    writeText: async (text) => { window.copiedLink = text; }
+                }})""")
+            else:
+                mail.add_init_script("""Object.defineProperty(navigator, "clipboard", {value: {
+                    writeText: async () => { throw new Error("Clipboard unavailable"); }
+                }})""")
             mail_page = mail.new_page()
             mail_page.goto(url + "#code=fixture-auth-code-abcd")
             callback = mail_page.get_by_role("textbox", name="Link to copy into the home-screen app")
             expect(callback).to_be_visible()
             expect(callback).to_have_value(url + "#code=fixture-auth-code-abcd")
             assert mail_page.url == url
-            page.get_by_text("Sign-in help for the home-screen app").click()
-            page.get_by_label("Callback link").fill(callback.input_value())
+            mail_page.get_by_role("button", name="Copy sign-in link").click()
+            if color == "light":
+                expect(mail_page.get_by_text("Link copied.", exact=False)).to_be_visible()
+                assert mail_page.evaluate("window.copiedLink") == callback.input_value()
+            else:
+                expect(mail_page.get_by_text("Copy the selected link", exact=False)).to_be_visible()
+                assert callback.evaluate("field => field.selectionEnd === field.value.length")
+            expect(page.locator("#link-help")).to_have_js_property("open", True)
+            page.get_by_label("Sign-in link", exact=True).fill(callback.input_value())
             page.get_by_role("button", name="Finish signing in").click()
             mail.close()
         else:

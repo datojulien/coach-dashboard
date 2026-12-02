@@ -59,7 +59,7 @@ function clear(message = "") {
   $("detail-body").replaceChildren();
   $("detail-title").textContent = $("detail-date").textContent = "";
   $("summary-text").value = $("callback-copy").value = $("callback").value = $("email").value = "";
-  $("callback-copy").hidden = true;
+  $("callback-transfer").hidden = true;
   $("link-help").open = false;
   $("notice").textContent = $("sync-state").textContent = $("refresh-state").textContent = "";
   for (const id of ["detail", "summary-dialog"]) if ($(id).open) $(id).close();
@@ -513,14 +513,14 @@ async function completeSignIn(url) {
   const verifier = stored(verifierKey);
   if (!verifier || Date.now() > verifier.until) {
     $("callback-copy").value = redirect + "#code=" + encodeURIComponent(code);
-    $("callback-copy").hidden = false;
-    throw new Error("Finish signing in where you requested the link. Copy this callback and paste it under sign-in help there.");
+    $("callback-transfer").hidden = false;
+    throw new Error("Copy this sign-in link and return to the app where you requested it.");
   }
   const next = await request("exchange", { code, verifier: verifier.value }, null);
   saveSession(next);
   store(verifierKey, null);
   $("callback-copy").value = $("callback").value = $("email").value = "";
-  $("callback-copy").hidden = true;
+  $("callback-transfer").hidden = true;
   await load();
 }
 
@@ -535,7 +535,8 @@ $("login-form").addEventListener("submit", async (event) => {
     store(verifierKey, { value: verifier, until: Date.now() + 30 * 60 * 1000 });
     if (!stored(verifierKey)) throw new Error("Allow browser storage to use email sign-in.");
     await request("login", { email: $("email").value, redirect, challenge }, null);
-    $("login-message").textContent = "If your address is approved, look for the latest sign-in link in your inbox or spam folder. Delivery can take a minute or two.";
+    if (navigator.standalone || matchMedia("(display-mode: standalone)").matches) $("link-help").open = true;
+    $("login-message").textContent = "If your address is approved, open the latest sign-in link in your email. It may take a minute or two to arrive.";
   } catch (error) {
     $("login-message").textContent = error.message;
   } finally { button.disabled = false; }
@@ -546,9 +547,20 @@ $("callback-form").addEventListener("submit", async (event) => {
   try {
     await completeSignIn(new URL($("callback").value.trim()));
   } catch (error) {
-    $("login-message").textContent = error instanceof TypeError ? "Paste the full callback link." : error.message;
+    $("login-message").textContent = error instanceof TypeError ? "Paste the full sign-in link." : error.message;
   } finally { event.submitter.disabled = false; }
 });
+$("copy-sign-in").onclick = async () => {
+  const link = $("callback-copy");
+  try {
+    await navigator.clipboard.writeText(link.value);
+    $("login-message").textContent = "Link copied. Return to Training Room on your home screen and paste it there.";
+  } catch {
+    link.focus();
+    link.select();
+    $("login-message").textContent = "Copy the selected link, then paste it into Training Room on your home screen.";
+  }
+};
 $("signout").onclick = () => {
   const access = session?.access_token;
   clear("Signed out.");

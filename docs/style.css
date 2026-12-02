@@ -187,6 +187,7 @@ nav button[aria-current=page] { color: var(--accent); background: var(--soft); }
 details { margin-top: 8px; }
 summary { min-height: 44px; align-content: center; color: var(--accent); cursor: pointer; font-size: 13px; font-weight: 650; }
 #callback-form button, #classification-form button { margin-top: 6px; }
+#callback-transfer textarea { min-height: 64px; }
 .status { color: var(--muted); font-size: 13px; margin: 8px 0; }
 .status:empty { display: none; }
 dialog { border: 1px solid var(--line); border-radius: 18px 18px 0 0; background: var(--surface); color: var(--ink); width: min(100%, 670px); max-width: 100%; max-height: 92vh; max-height: 92dvh; margin: auto auto 0; padding: 16px 14px calc(16px + env(safe-area-inset-bottom)); overflow: auto; }

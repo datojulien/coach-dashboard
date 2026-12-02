@@ -31,15 +31,19 @@
         <button type="submit" class="primary">Send sign-in link</button>
       </form>
       <details id="link-help">
-        <summary>Sign-in help for the home-screen app</summary>
-        <p>Request the email from Training Room on your home screen. If Mail opens Safari, copy the callback link shown there and paste it here.</p>
+        <summary>Finish sign-in from the home-screen app</summary>
+        <p>If your email opens the link in Safari, tap <strong>Copy sign-in link</strong> there. Return here and paste it below.</p>
         <form id="callback-form">
-          <label for="callback">Callback link</label>
+          <label for="callback">Sign-in link</label>
           <input id="callback" type="url" autocomplete="off" inputmode="url" autocapitalize="off" spellcheck="false" required maxlength="500">
           <button type="submit" class="action">Finish signing in</button>
         </form>
       </details>
-      <textarea id="callback-copy" aria-label="Link to copy into the home-screen app" readonly hidden></textarea>
+      <div id="callback-transfer" hidden>
+        <button id="copy-sign-in" type="button" class="primary">Copy sign-in link</button>
+        <label for="callback-copy">Link to copy into the home-screen app</label>
+        <textarea id="callback-copy" rows="2" readonly></textarea>
+      </div>
       <p id="login-message" role="status" class="status"></p>
     </section>
     <section id="resume" class="panel resume" aria-label="Opening Training Room" hidden>
