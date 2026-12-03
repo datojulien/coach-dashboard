@@ -520,7 +520,7 @@ function detail(id) {
       <div class="set-table"><table><thead><tr><th scope="col">Set</th>${cells.map((cell) => `<th scope="col">${cell.label}</th>`).join("")}</tr></thead>
       <tbody>${sets.map((set, i) => `<tr><td>${set.warmup ? "Warm-up" : i + 1}${set.side ? " " + safe(set.side) : ""}</td>
         ${cells.map(({ field, render }) => `<td>${safe(set[field] == null ? "—" : render ? render(set[field]) : set[field])}</td>`).join("")}</tr>`).join("")}
-      </tbody></table></section>`;
+      </tbody></table></div></section>`;
   }).join("");
   const review = s.category === "coach" && (!viewToken || data.role === "reviewer") ? `<section class="detail-section"><h3>Coach feedback</h3>
     ${s.review?.reviewed_at ? `<p class="muted">Reviewed ${stamp(s.review.reviewed_at)} MYT</p>` : ""}
