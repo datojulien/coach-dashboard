@@ -122,13 +122,15 @@ async function api(action, body) {
 }
 
 function freshSync() {
-  const { hevy, apple, apple_latest_record: received } = data.sync || {};
+  const { hevy, opengym, apple, apple_latest_record: received } = data.sync || {};
   const olderThan = (timestamp, hours) => timestamp && Date.now() - Date.parse(timestamp) > hours * 3600000;
-  const hevyText = hevy ? "Hevy " + stamp(hevy) + (olderThan(hevy, 1) ? " (stale)" : "") : "Hevy sync time unavailable";
+  const strengthSync = opengym || hevy;
+  const strengthSource = opengym ? "openGym" : "Hevy";
+  const strengthText = strengthSync ? strengthSource + " " + stamp(strengthSync) + (olderThan(strengthSync, 1) ? " (stale)" : "") : strengthSource + " sync time unavailable";
   const appleText = apple ? "Apple Watch " + stamp(apple) + (olderThan(apple, 36) ? " (stale)" : "")
     : received ? "Apple Watch record received " + stamp(received) + (olderThan(received, 36) ? " (over 36 hours ago)" : "")
     : "Apple Watch receipt time unavailable";
-  $("sync-state").textContent = hevyText + " · " + appleText;
+  $("sync-state").textContent = strengthText + " · " + appleText;
   $("refresh-state").textContent = "Page refreshed " + stamp(data.fetched_at) + " MYT";
 }
 async function load() {
@@ -502,14 +504,19 @@ function detail(id) {
     ${s.distance_m == null ? "" : "<span>" + safe(distance(s.distance_m)) + "</span>"}
     ${s.category === "coach" ? `<span class="tag ${s.review?.reviewed ? "" : "pending"}">${s.review?.reviewed ? "Reviewed" : "Awaiting review"}</span>` : ""}</div>`;
   const tables = [...groups.values()].map((sets) => {
+    const pulse = (rate) => Number.isFinite(rate?.avg) && Number.isFinite(rate?.max) ? `${rate.avg} / ${rate.max}` : "—";
     const cells = [
       { label: "kg", field: "kg" }, { label: "Reps", field: "reps" }, { label: "RPE", field: "rpe" },
       { label: "Time", field: "seconds", render: (value) => value + "s" },
       { label: "Distance", field: "distance_m", render: distance },
+      { label: "RIR", field: "rir" },
+      { label: "Done (MYT)", field: "completed_at", render: stamp },
+      { label: "Set HR (avg / peak bpm)", field: "heart_rate", render: pulse },
+      { label: "Rest HR (avg / peak bpm)", field: "rest_heart_rate", render: pulse },
     ].filter(({ field }) => sets.some((set) => set[field] != null));
     return `<section class="exercise"><h3>${safe(sets[0].exercise)}</h3>
       <table><thead><tr><th scope="col">Set</th>${cells.map((cell) => `<th scope="col">${cell.label}</th>`).join("")}</tr></thead>
-      <tbody>${sets.map((set, i) => `<tr><td>${set.warmup ? "Warm-up" : i + 1}</td>
+      <tbody>${sets.map((set, i) => `<tr><td>${set.warmup ? "Warm-up" : i + 1}${set.side ? " " + safe(set.side) : ""}</td>
         ${cells.map(({ field, render }) => `<td>${safe(set[field] == null ? "—" : render ? render(set[field]) : set[field])}</td>`).join("")}</tr>`).join("")}
       </tbody></table></section>`;
   }).join("");
