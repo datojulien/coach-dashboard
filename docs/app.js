@@ -1,5 +1,5 @@
 import {
-  categories, counts, currentWeek, distance, duration, exerciseHistory, formatDay, inMonth, inWeek,
+  calendarBounds, categories, counts, currentWeek, distance, duration, exerciseHistory, formatDay, inMonth, inWeek,
   labels, latestProgrammes, localDay, monthsBetween, monthTitle, name, plus, splitOf,
   weekOf, weeksBetween, weeksOfMonth, weekTitle, whatsappSummary, zone,
 } from "./model.mjs";
@@ -218,13 +218,17 @@ function weekStrip(week, today, sessions) {
 function tracker() {
   const now = currentWeek();
   const today = localDay(new Date());
+  const { start, end } = calendarBounds(data, today);
   const weekly = data.sessions.filter((s) => inWeek(s, now));
   const byCategory = counts(weekly);
-  const coveredMonths = monthsBetween(data.history_start, today).reverse();
-  if (!coveredMonths.includes(month)) month = coveredMonths[0];
+  const coveredMonths = monthsBetween(start, end).reverse();
+  if (!coveredMonths.includes(month)) {
+    month = today.slice(0, 7);
+    activeDay = "";
+  }
   const history = data.sessions.filter((s) =>
     (activeDay ? localDay(s.date) === activeDay : inMonth(s, month)) && (filter === "all" || s.category === filter));
-  const weeks = activeDay ? [weekOf(activeDay)] : weeksOfMonth(month, today, data.history_start).reverse();
+  const weeks = activeDay ? [weekOf(activeDay)] : weeksOfMonth(month, end, start).reverse();
   return `<section class="week-summary">
     <div class="week-band"><h2>This week</h2>
       <p>${weekTitle(now)} · ${weekly.length} ${weekly.length === 1 ? "workout" : "workouts"}</p>
@@ -277,14 +281,15 @@ function programmePanel() {
 function progress() {
   const sessions = data.sessions;
   const today = localDay(new Date());
-  const weeks = weeksBetween(data.history_start, today);
+  const { start, end } = calendarBounds(data, today);
+  const weeks = weeksBetween(start, end);
   const recentWeeks = weeks.slice(-8);
   const weekly = recentWeeks.map((w, index) => ({
     title: weekTitle(w),
     short: formatDay(w, index === 0 || recentWeeks[index - 1].slice(0, 7) !== w.slice(0, 7) ? undefined : { day: "numeric" }),
     sessions: sessions.filter((s) => inWeek(s, w)),
   }));
-  const monthly = monthsBetween(data.history_start, today).slice(-6).map((m) => ({
+  const monthly = monthsBetween(start, end).slice(-6).map((m) => ({
     title: monthTitle(m), short: formatDay(m + "-01", { month: "short" }), sessions: sessions.filter((s) => inMonth(s, m)),
   }));
   const exercises = exerciseHistory(sessions);
@@ -300,8 +305,10 @@ function progress() {
   const cardioDistances = cardio.filter((s) => s.distance_m > 0);
   const cardioEnergy = cardio.filter((s) => s.apple_health?.active_energy_kcal > 0);
   const active = weeks.filter((w) => sessions.some((s) => inWeek(s, w))).length;
-  return `<div class="section-head"><h2>Progress</h2><p>Since ${formatDay(data.history_start, { day: "numeric", month: "long", year: "numeric" })} · Malaysia time</p></div>
-    <section class="panel"><h3>Training frequency</h3><p class="muted">Trained in ${active} of ${weeks.length} weeks, including this week.</p>
+  const reportDate = { day: "numeric", month: "short", year: "numeric" };
+  const period = end > today ? `${formatDay(start, reportDate)} – ${formatDay(end, reportDate)}` : `Since ${formatDay(start, reportDate)}`;
+  return `<div class="section-head"><h2>Progress</h2><p>${period} · Malaysia time</p></div>
+    <section class="panel"><h3>Training frequency</h3><p class="muted">Trained in ${active} of ${weeks.length} weeks.</p>
       <h4>Last ${weekly.length} weeks</h4>${setBars(weekly)}
       <h4>Last ${monthly.length} months</h4>${setBars(monthly)}</section>
     <section class="panel"><h3>Training mix</h3><dl class="metrics">
@@ -503,7 +510,8 @@ function detail(id) {
 }
 
 async function copySummary() {
-  const summary = whatsappSummary(data.sessions, month, localDay(new Date()), filter, data.history_start, activeDay);
+  const { start, end } = calendarBounds(data, localDay(new Date()));
+  const summary = whatsappSummary(data.sessions, month, end, filter, start, activeDay);
   try {
     await navigator.clipboard.writeText(summary);
     if ($("copy")) $("copy").textContent = "Copied";

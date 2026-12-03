@@ -30,6 +30,14 @@ export function weekTitle(week) {
 export const monthTitle = (month) => formatDay(month + "-01", { month: "long", year: "numeric" });
 export const currentWeek = () => weekOf(localDay(new Date()));
 
+export function calendarBounds(history, today) {
+  const { history_start, history_end } = history;
+  return {
+    start: history_start < today ? history_start : today,
+    end: history_end > today ? history_end : today,
+  };
+}
+
 export function monthsBetween(start, end) {
   const result = [];
   let month = start.slice(0, 7);

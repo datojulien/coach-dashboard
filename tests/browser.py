@@ -13,6 +13,8 @@ from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 TODAY = datetime.now(ZoneInfo("Asia/Kuala_Lumpur")).date()
+EARLIEST = TODAY - timedelta(days=410)
+LATER = TODAY + timedelta(days=64)
 ENDPOINT = "/functions/v1/coach-portal"
 SESSION = {"access_token": "fixture-token", "refresh_token": "fixture-refresh"}
 VIEW_TOKEN = "trv_" + "V" * 43
@@ -78,7 +80,8 @@ def check_site(browser, size, color, out, url, server):
     role = "owner" if owner else "coach"
     recent = datetime.now(ZoneInfo("Asia/Kuala_Lumpur"))
     fixtures = {
-        "role": role, "fetched_at": recent.isoformat(), "history_start": (TODAY - timedelta(days=56)).isoformat(),
+        "role": role, "fetched_at": recent.isoformat(), "history_start": EARLIEST.isoformat(),
+        "history_end": TODAY.isoformat(),
         "sync": {"hevy": (recent - timedelta(minutes=5)).isoformat(),
                  "apple_latest_record": (recent - timedelta(minutes=35)).isoformat()},
         "members": [{"email": "coach@example.test", "enabled": True}] if owner else [],
@@ -99,6 +102,7 @@ def check_site(browser, size, color, out, url, server):
             workout("7", "Legs 7.1", "coach", days_ago=25),
             workout("8", "Walk", "cardio", days_ago=27),
             workout("9", "Trail Run", "cardio", days_ago=43),
+            workout("10", "Earliest workout", "independent", days_ago=410),
         ],
     }
     # Browser routes mock only the API. The actual stylesheet, JavaScript and service worker are served.
@@ -109,6 +113,7 @@ def check_site(browser, size, color, out, url, server):
     review_link = {**view_link, "id": "82e1ac61-897d-4943-806f-162b468d9e06", "label": "Review link", "can_review": True}
     links_by_token = {f"Bearer {VIEW_TOKEN}": view_link, f"Bearer {REVIEW_TOKEN}": review_link}
     fixtures["view_links"] = []
+    review_workout = next(s for s in fixtures["sessions"] if s["id"] == "1")
 
     def intercept(body, authorization):
         submitted.append(body["action"])
@@ -137,7 +142,7 @@ def check_site(browser, size, color, out, url, server):
         elif body["action"] == "view_dashboard":
             link = links_by_token.get(authorization)
             if link in fixtures["view_links"]:
-                result = {key: fixtures[key] for key in ("history_start", "fetched_at", "sessions", "sync", "routines")}
+                result = {key: fixtures[key] for key in ("history_start", "history_end", "fetched_at", "sessions", "sync", "routines")}
                 result = {**result, "role": "reviewer" if link["can_review"] else "viewer"}
                 if not link["can_review"]:
                     result["sessions"] = [
@@ -150,7 +155,8 @@ def check_site(browser, size, color, out, url, server):
             if body["action"] == "view_review" and (authorization != f"Bearer {REVIEW_TOKEN}" or review_link not in fixtures["view_links"]):
                 status, result = 403, {"error": "This private view link is invalid or has been revoked."}
             else:
-                fixtures["sessions"][0]["review"] = {"reviewed": body["reviewed"], "feedback": body["feedback"]}
+                assert body["id"] == review_workout["id"]
+                review_workout["review"] = {"reviewed": body["reviewed"], "feedback": body["feedback"]}
         elif body["action"] in ("apple_effort", "view_apple_effort"):
             assert body["id"] in ("strength-apple", "cardio-apple")
             strength = body["id"] == "strength-apple"
@@ -217,6 +223,19 @@ def check_site(browser, size, color, out, url, server):
         }""")
         if out and size["width"] == 390:
             page.screenshot(path=str(out / f"training-room-tracker-{color}.png"))
+
+        picker = page.get_by_role("combobox", name="Choose month")
+        picker.select_option(EARLIEST.isoformat()[:7])
+        expect(page.get_by_role("button", name="Earliest workout", exact=False)).to_be_visible()
+        later_month = LATER.isoformat()[:7]
+        expect(picker.locator(f'option[value="{later_month}"]')).to_have_count(0)
+        fixtures["sessions"].insert(0, workout("11", "Later workout", "independent", days_ago=-64))
+        fixtures["history_end"] = LATER.isoformat()
+        page.get_by_role("button", name="Refresh", exact=True).click()
+        expect(picker.locator(f'option[value="{later_month}"]')).to_have_count(1)
+        picker.select_option(later_month)
+        expect(page.get_by_role("button", name="Later workout", exact=False)).to_be_visible()
+        picker.select_option(TODAY.isoformat()[:7])
 
         assert page.locator(".week-strip > li").count() == 7
         recorded_day = page.locator("button.week-day[aria-current=date]")
@@ -292,6 +311,11 @@ def check_site(browser, size, color, out, url, server):
             expect(shared_page.get_by_text("Read-only access")).to_be_visible()
             expect(shared_page.get_by_role("heading", name="Workout history")).to_be_visible()
             expect(shared_page.get_by_role("button", name="Manage", exact=True)).to_be_hidden()
+            shared_picker = shared_page.get_by_role("combobox", name="Choose month")
+            shared_picker.select_option(EARLIEST.isoformat()[:7])
+            expect(shared_page.get_by_role("button", name="Earliest workout", exact=False)).to_be_visible()
+            shared_picker.select_option(later_month)
+            expect(shared_page.get_by_role("button", name="Later workout", exact=False)).to_be_visible()
             shared_page.get_by_role("button", name="Progress", exact=True).click()
             expect(shared_page.get_by_role("heading", name="Training frequency")).to_be_visible()
             programmes = shared_page.get_by_role("heading", name="Training programmes").locator("..")
@@ -329,7 +353,7 @@ def check_site(browser, size, color, out, url, server):
             reviewer.get_by_label("Notes").fill("Saved from a private coach link.")
             reviewer.get_by_role("button", name="Save review").click()
             expect(reviewer.get_by_text("Saved.", exact=True)).to_be_visible()
-            assert fixtures["sessions"][0]["review"]["feedback"] == "Saved from a private coach link."
+            assert review_workout["review"]["feedback"] == "Saved from a private coach link."
             assert "view_review" in submitted
             page.get_by_role("button", name="Revoke link for Review link").click()
             expect(page.get_by_role("button", name="Revoke link for Review link")).to_be_hidden()

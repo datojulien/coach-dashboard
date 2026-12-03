@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { exerciseHistory, inMonth, latestProgrammes, localDay, weekOf, weeksOfMonth, whatsappSummary } from "../docs/model.mjs";
+import { calendarBounds, exerciseHistory, inMonth, latestProgrammes, localDay, weekOf, weeksOfMonth, whatsappSummary } from "../docs/model.mjs";
 
 test("Malaysia midnight determines the day and Monday week", () => {
   assert.equal(localDay("2031-03-30T16:00:00Z"), "2031-03-31");
@@ -14,6 +14,18 @@ test("month history uses the local date and preserves partial and empty weeks", 
   assert.equal(inMonth({ date: "2031-03-31T18:00:00Z" }, "2031-03"), false);
   assert.deepEqual(weeksOfMonth("2031-04", "2031-04-15"), ["2031-03-31", "2031-04-07", "2031-04-14"]);
   assert.deepEqual(weeksOfMonth("2032-02", "2032-03-01").slice(-1), ["2032-02-23"]);
+});
+
+test("workout history extends in either direction and includes today", () => {
+  const today = "2031-04-08";
+  assert.deepEqual(calendarBounds({}, today), { start: today, end: today });
+  assert.deepEqual(calendarBounds({ history_start: "2031-01-01", history_end: "2031-03-07" }, today),
+    { start: "2031-01-01", end: today });
+  assert.deepEqual(calendarBounds({ history_start: "2031-05-01", history_end: "2031-06-15" }, today),
+    { start: today, end: "2031-06-15" });
+  const { start, end } = calendarBounds({ history_start: "2030-12-26", history_end: "2031-06-15" }, today);
+  const sessions = [{ date: "2031-06-15T09:00:00Z", category: "coach", title: "June workout" }];
+  assert.match(whatsappSummary(sessions, "2031-06", end, "all", start), /June workout ✅ 15 Jun/);
 });
 
 test("WhatsApp copy respects category and date filters and includes empty weeks", () => {

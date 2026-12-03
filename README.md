@@ -35,7 +35,7 @@ Use a new revert commit to roll back the frontend release. If the new release in
 
 On iPhone, open the custom address in Safari and choose **Share → Add to Home Screen**. To remember the session in the installed app, start sign-in there. If Mail opens the link in Safari, tap **Copy sign-in link**, reopen Training Room from the home screen, paste the link in the open form and choose **Finish signing in**. Training Room then returns directly to Tracker in the same browser or installed app. Signing out, revoked access or clearing site storage requires sign-in again.
 
-Tracker groups workouts Monday through Sunday in Malaysia time. Tap a lime tile to show that day’s workouts or select **Show full month** to clear the day filter. The WhatsApp summary uses the selected month or day and category. A week that crosses months appears in both with the relevant days.
+Tracker includes the months in the synced workout history and keeps the current month available. It groups workouts Monday through Sunday in Malaysia time. Tap a lime tile to show that day’s workouts or select **Show full month** to clear the day filter. The WhatsApp summary uses the selected month or day and category. A week that crosses months appears in both with the relevant days.
 
 ## Private view links
 
