@@ -372,8 +372,10 @@ function manage() {
       <details><summary>Approved routines (${data.routines?.length ?? 0})</summary>${(data.routines || []).map((r) => row(r, true)).join("")}</details>
       <p class="notice">To correct a single workout, open its details from Tracker.</p></section>
     <section class="panel"><h3>Data synchronisation</h3><p class="notice">${safe($("sync-state").textContent)}</p>
-      <p class="notice">${data.sync?.hevy_routines ? "Hevy routine catalogue " + stamp(data.sync.hevy_routines) + " MYT"
-        + (Date.now() - Date.parse(data.sync.hevy_routines) > 3600000 ? " (stale)" : "") : "Hevy routine catalogue sync time unavailable"}</p>
+      <p class="notice">${data.sync?.opengym ? "openGym routine catalogue " + stamp(data.sync.opengym) + " MYT"
+        + (Date.now() - Date.parse(data.sync.opengym) > 3600000 ? " (stale)" : "")
+        : data.sync?.hevy_routines ? "Hevy routine catalogue " + stamp(data.sync.hevy_routines) + " MYT"
+        + (Date.now() - Date.parse(data.sync.hevy_routines) > 3600000 ? " (stale)" : "") : "Routine catalogue sync time unavailable"}</p>
       <p class="muted">${safe($("refresh-state").textContent)}</p></section>`;
 }
 
@@ -515,7 +517,7 @@ function detail(id) {
       { label: "Rest HR (avg / peak bpm)", field: "rest_heart_rate", render: pulse },
     ].filter(({ field }) => sets.some((set) => set[field] != null));
     return `<section class="exercise"><h3>${safe(sets[0].exercise)}</h3>
-      <table><thead><tr><th scope="col">Set</th>${cells.map((cell) => `<th scope="col">${cell.label}</th>`).join("")}</tr></thead>
+      <div class="set-table"><table><thead><tr><th scope="col">Set</th>${cells.map((cell) => `<th scope="col">${cell.label}</th>`).join("")}</tr></thead>
       <tbody>${sets.map((set, i) => `<tr><td>${set.warmup ? "Warm-up" : i + 1}${set.side ? " " + safe(set.side) : ""}</td>
         ${cells.map(({ field, render }) => `<td>${safe(set[field] == null ? "—" : render ? render(set[field]) : set[field])}</td>`).join("")}</tr>`).join("")}
       </tbody></table></section>`;

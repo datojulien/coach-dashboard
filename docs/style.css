@@ -200,6 +200,8 @@ dialog::backdrop { background: #0c1537a6; }
 .detail-metrics { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .detail-metrics span:not(.tag) { font-size: 13px; color: var(--accent); background: var(--soft); border-radius: 6px; padding: 4px 7px; }
 .exercise, .detail-section { margin: 19px 0 0; }
+.set-table { max-width: 100%; overflow-x: auto; }
+.set-table td, .set-table th { white-space: nowrap; }
 .detail-section { padding-top: 13px; border-top: 1px solid var(--line); }
 .apple-health > .metrics { background: var(--soft); padding: 10px; border-radius: 7px; }
 .apple-health > .metrics dd { color: var(--accent); }
