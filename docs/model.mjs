@@ -85,6 +85,16 @@ export function distance(meters) {
   return `${(meters / 1000).toFixed(1)} km`;
 }
 
+export function heartRateZones(limits) {
+  if (!Array.isArray(limits) || limits.length !== 4 ||
+    !limits.every((bpm, index) => Number.isInteger(bpm) && bpm > (limits[index - 1] ?? 0))) return [];
+  return [0, ...limits].map((lower, i) => {
+    const upper = limits[i] ?? Infinity;
+    const range = i === 0 ? `<${upper}` : i === limits.length ? `${lower}+` : `${lower}–${upper - 1}`;
+    return { lower, upper, range };
+  });
+}
+
 export function exerciseHistory(sessions) {
   const exercises = new Map();
   for (const session of [...sessions].reverse()) {

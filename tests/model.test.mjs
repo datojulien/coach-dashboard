@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calendarBounds, exerciseHistory, inMonth, latestProgrammes, localDay, weekOf, weeksOfMonth, whatsappSummary } from "../docs/model.mjs";
+import { calendarBounds, exerciseHistory, heartRateZones, inMonth, latestProgrammes, localDay, weekOf, weeksOfMonth, whatsappSummary } from "../docs/model.mjs";
 
 test("Malaysia midnight determines the day and Monday week", () => {
   assert.equal(localDay("2031-03-30T16:00:00Z"), "2031-03-31");
@@ -51,6 +51,15 @@ test("estimated 1RM ignores warmups, high reps and missing weight", () => {
   assert.equal(entries[0].kg, 90);
   assert.equal(entries[0].reps, 5);
   assert.equal(Math.round(entries[0].estimate), 105);
+});
+
+test("heart-rate zones follow the saved Watch thresholds", () => {
+  const zones = heartRateZones([131, 143, 154, 166]);
+  assert.deepEqual(zones.map((zone) => zone.range), ["<131", "131–142", "143–153", "154–165", "166+"]);
+  assert.deepEqual(zones.map((zone) => zone.lower), [0, 131, 143, 154, 166]);
+  assert.deepEqual(zones.map((zone) => zone.upper), [131, 143, 154, 166, Infinity]);
+  assert.deepEqual(heartRateZones([131, 131, 154, 166]), []);
+  assert.deepEqual(heartRateZones(null), []);
 });
 
 test("programmes select approved versions independently and do not invent assignments", () => {

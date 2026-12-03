@@ -89,7 +89,7 @@ def check_site(browser, size, color, out, url, server):
         "routines": [{"routine_id": "routine-push", "title": "Push 7.1"}],
         "sessions": [
             workout("1", "Push 7.1", "coach", routine_id="routine-push", duration_s=4320,
-                    apple_health={"id": "strength-apple", "average_hr_bpm": 112, "maximum_hr_bpm": 148,
+                    apple_health={"id": "strength-apple", "average_hr_bpm": 138, "maximum_hr_bpm": 161,
                                   "active_energy_kcal": 179, "is_indoor": None},
                     sets=[{**exercise_fixture(), "kg": 20, "reps": 10, "warmup": True}, exercise_fixture()]),
             workout("2", "Full Body Circuit", "independent", sets=[exercise_fixture()]),
@@ -161,11 +161,18 @@ def check_site(browser, size, color, out, url, server):
             assert body["id"] in ("strength-apple", "cardio-apple")
             strength = body["id"] == "strength-apple"
             missing = {0, *range(11, 16), *range(35, 41), 71} if strength else set()
-            graph = [[minute, None if minute in missing else min(140, 92 + minute * 3) + minute % 7]
-                     for minute in range(72 if strength else 45)]
+            levels = [96, 110, 119, 134, 141, 136, 129, 149, 155, 135, 138, 150, 161, 145, 140, 128, 136, 143, 143]
+            graph = []
+            for minute in range(72 if strength else 45):
+                index, offset = divmod(minute, 4)
+                bpm = round(levels[index] + (levels[index + 1] - levels[index]) * offset / 4) + (0, 2, -2, 1)[offset]
+                graph.append([minute, None if minute in missing else bpm])
+            without_limits = not strength and color == "dark"
+            sparse = not strength and size["width"] == 320
             result = {"graph_points": graph,
-                      "zone_seconds": [540, 2040, 960, 0, 0] if strength else [480, 1680, 420, 0, 0],
-                      "coverage_pct": 81.9 if strength else 95.6}
+                      "zone_seconds": None if sparse else [180, 300, 1020, 1440, 600] if strength else [480, 360, 420, 420, 900],
+                      "zone_lower_limits": None if without_limits else [108, 123, 138, 151],
+                      "coverage_pct": 81.9 if strength else 65.6 if sparse else 95.6}
         elif body["action"] == "refresh":
             status, result = 401, {"error": "Request a new sign-in link"}
         return status, copy.deepcopy(result)
@@ -258,9 +265,15 @@ def check_site(browser, size, color, out, url, server):
 
         page.get_by_role("button", name="Push 7.1", exact=False).first.click()
         expect(page.get_by_role("heading", name="Apple Health")).to_be_visible()
-        expect(page.get_by_text("112 bpm", exact=True)).to_be_visible()
+        expect(page.get_by_text("138 bpm", exact=True)).to_be_visible()
         chart = page.get_by_role("img", name="Heart-rate trend", exact=False)
-        expect(chart).to_have_accessible_description("Dashed lines connect readings across short gaps.")
+        expect(chart).to_have_accessible_description(
+            "Shaded bands match the heart-rate zones listed below. Dashed lines connect readings across short gaps.")
+        expect(chart.locator(".heart-zone-band")).to_have_count(5)
+        expect(page.locator(".heart-zone-range").nth(2)).to_have_text("123–137 bpm")
+        assert chart.locator('[data-zone="2"]').evaluate("el => getComputedStyle(el).fill") == (
+            page.locator('.heart-zone[data-zone="2"]').evaluate("el => getComputedStyle(el).backgroundColor")
+        )
         # Only the five-minute gap is bridged. The six-minute and edge gaps stay open.
         dashed = chart.locator(".heart-gap")
         expect(dashed).to_have_css("stroke-dasharray", "3px, 2px")
@@ -272,6 +285,8 @@ def check_site(browser, size, color, out, url, server):
         expect(page.get_by_role("dialog")).to_be_visible()
         if out and size["width"] == 390 and color == "light":
             page.screenshot(path=str(out / "training-room-workout.png"))
+        if out and size["width"] == 390:
+            page.locator(".apple-health").screenshot(path=str(out / f"training-room-heart-zones-{color}.png"))
         page.get_by_label("Notes").fill("<img src=x onerror=alert(1)> Fixture review")
         page.get_by_text("Mark as reviewed").click()
         page.get_by_role("button", name="Save review").click()
@@ -377,7 +392,15 @@ def check_site(browser, size, color, out, url, server):
         page.get_by_role("button", name="Stair Climbing", exact=False).click()
         expect(page.get_by_text("Indoor workout", exact=True)).to_be_visible()
         expect(page.get_by_text("241 kcal", exact=True)).to_be_visible()
-        expect(page.get_by_role("heading", name="Estimated time in heart-rate zones")).to_be_visible()
+        if size["width"] == 320:
+            expect(page.get_by_role("heading", name="Heart-rate zones", exact=True)).to_be_visible()
+            expect(page.locator(".heart-zone-band")).to_have_count(5)
+            expect(page.locator(".heart-zone-duration")).to_have_count(0)
+        else:
+            expect(page.get_by_role("heading", name="Estimated time in heart-rate zones")).to_be_visible()
+        if color == "dark":
+            expect(page.locator(".heart-zone-band")).to_have_count(0)
+            expect(page.locator(".heart-zone-range")).to_have_count(0)
         expect(page.locator(".heart-line")).to_have_count(1)
         expect(page.locator(".heart-gap")).to_have_count(0)
         if out and size["width"] == 390 and color == "light":

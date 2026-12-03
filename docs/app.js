@@ -1,5 +1,5 @@
 import {
-  calendarBounds, categories, counts, currentWeek, distance, duration, exerciseHistory, formatDay, inMonth, inWeek,
+  calendarBounds, categories, counts, currentWeek, distance, duration, exerciseHistory, formatDay, heartRateZones, inMonth, inWeek,
   labels, latestProgrammes, localDay, monthsBetween, monthTitle, name, plus, splitOf,
   weekOf, weeksBetween, weeksOfMonth, weekTitle, whatsappSummary, zone,
 } from "./model.mjs";
@@ -402,7 +402,7 @@ function appleHealthPanel(workout) {
   </section>`;
 }
 
-function heartRateChart(points) {
+function heartRateChart(points, zones) {
   const hasReading = (bpm) => Number.isFinite(bpm) && bpm > 0;
   const timeline = points.filter(([minute]) => Number.isFinite(minute));
   const readings = timeline.filter(([, bpm]) => hasReading(bpm));
@@ -410,6 +410,18 @@ function heartRateChart(points) {
   const lower = Math.max(0, Math.floor(Math.min(...readings.map(([, bpm]) => bpm)) / 10) * 10);
   const upper = Math.max(lower + 10, Math.ceil(Math.max(...readings.map(([, bpm]) => bpm)) / 10) * 10);
   const end = Math.max(1, ...timeline.map(([minute]) => minute));
+  const plot = { left: 36, right: 310, top: 19, bottom: 109 };
+  const y = (bpm) => plot.bottom - (bpm - lower) / (upper - lower) * (plot.bottom - plot.top);
+  const bands = zones.map((zone, index) => {
+    const bottom = Math.max(lower, zone.lower);
+    const top = Math.min(upper, zone.upper);
+    return top > bottom ? `<rect class="heart-zone-band" data-zone="${index + 1}" x="${plot.left}" y="${y(top)}"
+      width="${plot.right - plot.left}" height="${y(bottom) - y(top)}"/>` : "";
+  }).join("");
+  const ticks = [lower, upper];
+  for (const { upper: bpm } of zones) {
+    if (bpm > lower && bpm < upper && ticks.every((tick) => Math.abs(y(tick) - y(bpm)) >= 13)) ticks.push(bpm);
+  }
   const maxMissingMinutes = 5;
   const path = [];
   const bridges = [];
@@ -420,9 +432,8 @@ function heartRateChart(points) {
       missingSince ??= minute;
       continue;
     }
-    const x = (36 + minute / end * 274).toFixed(1);
-    const y = (92 - (bpm - lower) / (upper - lower) * 76).toFixed(1);
-    const position = `${x},${y}`;
+    const x = (plot.left + minute / end * (plot.right - plot.left)).toFixed(1);
+    const position = `${x},${y(bpm).toFixed(1)}`;
     if (previous && missingSince === null) {
       path.push(`L${position}`);
     } else {
@@ -436,10 +447,15 @@ function heartRateChart(points) {
     previous = position;
     missingSince = null;
   }
-  return `<h4>Heart rate during the workout</h4><svg class="heart-trend" viewBox="0 0 320 119" role="img" aria-label="Heart-rate trend over the workout, in beats per minute"${bridges.length ? ' aria-describedby="heart-gap-note"' : ""}>
-    <path class="heart-grid" d="M32,16H310 M32,92H310"/><text x="28" y="20" text-anchor="end">${upper}</text>
-    <text x="28" y="96" text-anchor="end">${lower}</text><text x="36" y="111">0 min</text>
-    <text x="310" y="111" text-anchor="end">${Math.round(end)} min</text>
+  const descriptions = [bands && "heart-bands-note", bridges.length && "heart-gap-note"].filter(Boolean).join(" ");
+  return `<h4>Heart rate during the workout</h4><svg class="heart-trend" viewBox="0 0 320 136" role="img" aria-label="Heart-rate trend over the workout, in beats per minute"${descriptions ? ` aria-describedby="${descriptions}"` : ""}>
+    ${bands ? '<desc id="heart-bands-note">Shaded bands match the heart-rate zones listed below.</desc>' : ""}
+    ${bands}
+    <text x="6" y="9" class="heart-chart-unit">bpm</text>
+    ${ticks.map((bpm) => `<path class="heart-grid" d="M${plot.left},${y(bpm)}H${plot.right}"/>
+      <text x="29" y="${y(bpm) + 4}" text-anchor="end">${bpm}</text>`).join("")}
+    <text x="${plot.left}" y="128">0 min</text>
+    <text x="${plot.right}" y="128" text-anchor="end">${Math.round(end)} min</text>
     ${bridges.length ? `<path class="heart-line heart-gap" d="${bridges.join(" ")}"/>` : ""}
     <path class="heart-line" d="${path.join(" ")}"/>
   </svg>${bridges.length ? '<p id="heart-gap-note" class="heart-gap-note">Dashed lines connect readings across short gaps.</p>' : ""}`;
@@ -450,15 +466,19 @@ async function loadAppleEffort(id, target) {
   try {
     const effort = viewToken ? await request("view_apple_effort", { id }, viewToken) : await api("apple_effort", { id });
     if (active !== generation || !target.isConnected) return;
-    const chart = heartRateChart(effort.graph_points || []);
-    const zones = effort.zone_seconds;
+    const zones = heartRateZones(effort.zone_lower_limits);
+    const chart = heartRateChart(effort.graph_points || [], zones);
+    const times = Array.isArray(effort.zone_seconds) && effort.zone_seconds.length === 5 ? effort.zone_seconds : null;
     const coverage = effort.coverage_pct;
     const source = effort.zones_recalculated ? "Used the earliest saved Watch zone settings." :
       (effort.zone_snapshot_stale ? "Used the most recent saved Watch zone settings." : "");
-    target.innerHTML = (chart || '<p class="muted">No heart-rate trend was recorded for this workout.</p>') +
-      (zones ? `<h4>Estimated time in heart-rate zones</h4><dl class="metrics heart-zones">${zones.map((seconds, i) =>
-        `<div><dt>Zone ${i + 1}</dt><dd>${safe(duration(seconds))}</dd></div>`).join("")}</dl>
-        <p class="notice">Heart-rate data covered ${Math.round(coverage)}% of the workout. ${source}</p>` :
+    const legend = times || zones.length ? `<h4>${times ? "Estimated time in heart-rate zones" : "Heart-rate zones"}</h4>
+      <dl class="metrics heart-zones">${(zones.length ? zones : times).map((_, i) => `<div class="heart-zone" data-zone="${i + 1}">
+        <dt><span class="heart-zone-key">Zone ${i + 1}</span></dt>
+        <dd>${zones[i] ? `<span class="heart-zone-range">${safe(zones[i].range)}<span class="visually-hidden"> bpm</span></span>` : ""}
+        ${times ? `<strong class="heart-zone-duration">${safe(duration(times[i]) ?? "—")}</strong>` : ""}</dd></div>`).join("")}</dl>` : "";
+    target.innerHTML = (chart || '<p class="muted">No heart-rate trend was recorded for this workout.</p>') + legend +
+      (times ? `<p class="notice">Heart-rate data covered ${Math.round(coverage)}% of the workout. ${source}</p>` :
         (chart ? '<p class="notice">There isn’t enough heart-rate or zone data to estimate time in zones.</p>' : ""));
   } catch (error) {
     if (active !== generation || !target.isConnected) return;
