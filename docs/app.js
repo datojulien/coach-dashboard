@@ -8,6 +8,12 @@ const endpoint = "https://lqbvvpfvpxwmjzjdefhf.supabase.co/functions/v1/coach-po
 const $ = (id) => document.getElementById(id);
 const storageKey = "training-room-session-v2";
 const verifierKey = "training-room-pkce-v1";
+const installSeenKey = "training-room-install-help-v1";
+const android = /Android/i.test(navigator.userAgent);
+const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent)
+  || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const standalone = () => navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+let androidInstallPrompt;
 // Project Pages sites share an origin. Persistent sessions are for the dedicated origin.
 const sharedPagesOrigin = location.hostname.endsWith(".github.io");
 const storageFor = (key) => key === storageKey && sharedPagesOrigin ? sessionStorage : localStorage;
@@ -40,6 +46,67 @@ function store(key, value) {
     else storageFor(key).setItem(key, JSON.stringify(value));
   } catch { /* The active tab can still authenticate if storage is unavailable. */ }
 }
+const installGuideKey = () => viewToken ? `${installSeenKey}-coach` : installSeenKey;
+
+function updateNativeInstallButton() {
+  $("install-native").hidden = !androidInstallPrompt || Boolean(viewToken);
+}
+
+function openInstallGuide() {
+  const coachLink = Boolean(viewToken);
+  $("install-ios-app").hidden = coachLink;
+  $("install-ios-link").hidden = !coachLink;
+  $("install-android-app").hidden = coachLink;
+  $("install-android-link").hidden = !coachLink;
+  $("install-ios-fallback").hidden = !ios || !coachLink;
+  $("install-signin").hidden = coachLink;
+  updateNativeInstallButton();
+  $("install-guide").showModal();
+  store(installGuideKey(), true);
+}
+
+function offerInstallGuide() {
+  if ((!ios && !android) || standalone()) return;
+  $("install-ios").hidden = !ios;
+  $("install-android").hidden = !android;
+  $("install-help").hidden = false;
+  if (!stored(installGuideKey())) openInstallGuide();
+}
+
+$("install-help").onclick = (event) => {
+  event.currentTarget.focus({ preventScroll: true });
+  openInstallGuide();
+};
+if (android && !standalone()) {
+  addEventListener("beforeinstallprompt", (event) => {
+    event.preventDefault();
+    androidInstallPrompt = event;
+    updateNativeInstallButton();
+  });
+  $("install-native").onclick = async () => {
+    if (!androidInstallPrompt || viewToken) return;
+    const prompt = androidInstallPrompt;
+    androidInstallPrompt = null;
+    $("install-native").disabled = true;
+    try {
+      await prompt.prompt();
+      if ((await prompt.userChoice).outcome === "accepted") $("install-guide").close();
+    } catch {
+      // The browser-menu instructions are still available.
+    } finally {
+      $("install-native").disabled = false;
+      updateNativeInstallButton();
+    }
+  };
+  addEventListener("appinstalled", () => {
+    androidInstallPrompt = null;
+    updateNativeInstallButton();
+    if (viewToken) return;
+    $("install-help").hidden = true;
+    $("install-guide").close();
+  });
+}
+
 function saveSession(next) {
   session = next;
   store(storageKey, next);
@@ -607,7 +674,7 @@ $("login-form").addEventListener("submit", async (event) => {
     store(verifierKey, { value: verifier, until: Date.now() + 30 * 60 * 1000 });
     if (!stored(verifierKey)) throw new Error("Allow browser storage to use email sign-in.");
     await request("login", { email: $("email").value, redirect, challenge }, null);
-    if (navigator.standalone || matchMedia("(display-mode: standalone)").matches) $("link-help").open = true;
+    if (standalone()) $("link-help").open = true;
     $("login-message").textContent = "If your address is approved, open the latest sign-in link in your email. It may take a minute or two to arrive.";
   } catch (error) {
     $("login-message").textContent = error.message;
@@ -762,11 +829,13 @@ async function openAddress() {
       return;
     }
     viewToken = view;
-    await load();
+    if (await load()) offerInstallGuide();
     return;
   }
   if (viewToken) clear("", true);
-  if (!await handleCallback() && session) await load();
+  if (await handleCallback()) return;
+  if (session) await load();
+  offerInstallGuide();
 }
 addEventListener("hashchange", openAddress);
 await openAddress();

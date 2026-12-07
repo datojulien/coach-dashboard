@@ -52,16 +52,7 @@ def exercise_fixture():
     return {"exercise": "Dumbbell Bench Press", "template": "bench", "index": 0, "kg": 34, "reps": 6, "rpe": 8}
 
 
-def check_site(browser, size, color, out, url, server):
-    owner = size["width"] != 412
-    context = browser.new_context(
-        viewport=size, color_scheme=color, is_mobile=size["width"] < 450,
-        has_touch=size["width"] < 450, timezone_id="Asia/Kuala_Lumpur",
-    )
-    if browser.browser_type.name == "chromium":
-        context.grant_permissions(["clipboard-read", "clipboard-write"])
-    else:
-        context.add_init_script('Object.defineProperty(navigator, "standalone", {value: true})')
+def route_test_api(context):
     # WebKit handles CORS preflights outside Playwright’s interception. Route
     # synthetic responses over loopback here; the live API test verifies CORS.
     context.add_init_script("""
@@ -72,6 +63,19 @@ def check_site(browser, size, color, out, url, server):
             location.origin + "/functions/v1/coach-portal"
           ), options);
     """)
+
+
+def check_site(browser, size, color, out, url, server):
+    owner = size["width"] != 412
+    context = browser.new_context(
+        viewport=size, color_scheme=color, is_mobile=size["width"] < 450,
+        has_touch=size["width"] < 450, timezone_id="Asia/Kuala_Lumpur",
+    )
+    if browser.browser_type.name == "chromium":
+        context.grant_permissions(["clipboard-read", "clipboard-write"])
+    else:
+        context.add_init_script('Object.defineProperty(navigator, "standalone", {value: true})')
+    route_test_api(context)
     page = context.new_page()
     page_errors = []
     page.on("pageerror", lambda error: page_errors.append(str(error)))
@@ -465,6 +469,81 @@ def check_site(browser, size, color, out, url, server):
         context.close()
 
 
+def check_install_help(browser, device, url, screenshots, server):
+    ios = "iPhone" in device["user_agent"]
+    server.api_callback = lambda body, token: (
+        (200, {"role": "reviewer", "sessions": [], "fetched_at": datetime.now().isoformat()})
+        if body.get("action") == "view_dashboard" and token == f"Bearer {REVIEW_TOKEN}"
+        else (403, {"error": "Access not authorised"})
+    )
+    context = browser.new_context(**device, service_workers="block")
+    try:
+        route_test_api(context)
+        page = context.new_page()
+        page.goto(url)
+        guide = page.get_by_role("dialog", name="Add to Home Screen")
+        expect(guide).to_be_visible()
+        if ios:
+            expect(guide).to_contain_text("Open as Web App")
+            if screenshots:
+                page.screenshot(path=screenshots / "install-guide-iphone.png")
+        else:
+            expect(guide).to_contain_text("Chrome")
+            page.evaluate("""() => {
+              const event = new Event('beforeinstallprompt', { cancelable: true });
+              event.prompt = async () => { window.requestedInstall = true; };
+              event.userChoice = Promise.resolve({ outcome: 'dismissed' });
+              dispatchEvent(event);
+            }""")
+            guide.get_by_role("button", name="Install app").click()
+            assert page.evaluate("window.requestedInstall")
+            expect(guide.get_by_role("button", name="Install app")).to_be_hidden()
+        guide.get_by_role("button", name="Done").click()
+        expect(guide).to_be_hidden()
+        expect(page.get_by_label("Email address")).to_be_enabled()
+        page.reload()
+        opener = page.get_by_role("button", name="How to install")
+        expect(opener).to_be_visible()
+        expect(guide).to_be_hidden()
+        opener.click()
+        expect(guide).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(guide).to_be_hidden()
+        expect(opener).to_be_focused()
+
+        page.goto(url + "#view=" + REVIEW_TOKEN)
+        expect(guide).to_be_visible()
+        if ios:
+            expect(guide.get_by_text("Turn off")).to_be_visible()
+        else:
+            expect(guide.get_by_text("Create shortcut", exact=True)).to_be_visible()
+        expect(guide.get_by_text("approved email")).to_be_hidden()
+        if not ios:
+            page.evaluate("dispatchEvent(new Event('beforeinstallprompt', {cancelable: true}))")
+            expect(guide.get_by_role("button", name="Install app")).to_be_hidden()
+        guide.get_by_role("button", name="Done").click()
+        expect(page.get_by_text("Coach review access")).to_be_visible()
+        page.reload()
+        expect(page.get_by_text("Coach review access")).to_be_visible()
+        expect(guide).to_be_hidden()
+    finally:
+        context.close()
+
+    context = browser.new_context(**device, service_workers="block")
+    try:
+        page = context.new_page()
+        page.goto(url + "#error=expired")
+        expect(page.get_by_role("status").filter(has_text="expired")).to_be_visible()
+        expect(page.locator("#install-guide")).to_be_hidden()
+        context.add_init_script('Object.defineProperty(navigator, "standalone", {value: true})')
+        page.goto(url)
+        expect(page.get_by_label("Email address")).to_be_visible()
+        expect(page.get_by_role("button", name="How to install")).to_be_hidden()
+        expect(page.locator("#install-guide")).to_be_hidden()
+    finally:
+        context.close()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--screenshots", type=Path)
@@ -475,6 +554,10 @@ def main():
     with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright() as browsers:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         url = f"http://127.0.0.1:{server.server_port}/"
+        for engine, device in (("webkit", "iPhone 15"), ("chromium", "Pixel 7")):
+            with getattr(browsers, engine).launch() as browser:
+                check_install_help(browser, browsers.devices[device], url, args.screenshots, server)
+                print(f"PASS {engine} mobile install guide")
         for engine, width, height, color in (
             ("webkit", 390, 844, "light"), ("webkit", 390, 844, "dark"),
             ("webkit", 320, 700, "light"), ("chromium", 412, 915, "dark"), ("chromium", 1366, 900, "light"),

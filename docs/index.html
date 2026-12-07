@@ -19,6 +19,7 @@
     <header class="brand">
       <img src="track-club-48.png" class="mark" width="44" height="44" alt="">
       <h1>Training Room</h1>
+      <button id="install-help" class="quiet" type="button" aria-label="How to install Training Room" hidden>Install</button>
       <button id="signout" class="quiet" hidden>Sign out</button>
     </header>
     <section id="login" class="panel login">
@@ -63,6 +64,30 @@
       </nav>
     </section>
   </main>
+  <dialog id="install-guide" aria-labelledby="install-title">
+    <h2 id="install-title">Add to Home Screen</h2>
+    <ol id="install-ios" hidden>
+      <li>In Safari, tap <strong>Share</strong>. It may be in the page menu.</li>
+      <li>Choose <strong>Add to Home Screen</strong>.</li>
+      <li id="install-ios-app">Turn on <strong>Open as Web App</strong> if shown, then tap <strong>Add</strong>.</li>
+      <li id="install-ios-link" hidden>Turn off <strong>Open as Web App</strong>, then tap <strong>Add</strong>.</li>
+    </ol>
+    <ol id="install-android" hidden>
+      <li>In Chrome, open the <strong>three-dot menu</strong>.</li>
+      <li>Choose <strong>Install and create shortcut</strong> or <strong>Add to home screen</strong>.</li>
+      <li id="install-android-app">Tap <strong>Install</strong>.</li>
+      <li id="install-android-link" hidden>Tap <strong>Create shortcut</strong>, then <strong>Add</strong>.</li>
+    </ol>
+    <p id="install-ios-fallback" hidden>
+      If the switch is missing, use the <strong>Open URLs</strong> action in Shortcuts with your full coach link,
+      then choose <strong>Add to Home Screen</strong>.
+    </p>
+    <p id="install-signin">Open the icon and sign in with your approved email on this device.</p>
+    <form method="dialog">
+      <button id="install-native" class="primary" type="button" hidden>Install app</button>
+      <button class="action" autofocus>Done</button>
+    </form>
+  </dialog>
   <dialog id="detail" aria-labelledby="detail-title">
     <header class="dialog-head">
       <div><h2 id="detail-title"></h2><p id="detail-date" class="muted"></p></div>

@@ -81,6 +81,7 @@ svg { width: 20px; height: 20px; display: block; fill: none; stroke: currentColo
 .mark { width: 44px; height: 44px; border-radius: 4px; flex: none; }
 .brand h1 { font: 800 clamp(24px, 7.1vw, 34px)/.95 var(--display); text-transform: uppercase; letter-spacing: .023em; }
 .brand .quiet { margin-left: auto; white-space: nowrap; }
+#install-help:not([hidden]) + #signout { margin-left: 0; }
 :is(.brand, .sync) .quiet { color: #fff; border-radius: 5px; }
 :is(.brand, .sync) .quiet:hover { background: var(--hero-tile); }
 :is(.brand, .sync, .week-band) :focus-visible { outline-color: var(--lime); }
@@ -194,6 +195,12 @@ summary { min-height: 44px; align-content: center; color: var(--accent); cursor:
 .status:empty { display: none; }
 dialog { border: 1px solid var(--line); border-radius: 18px 18px 0 0; background: var(--surface); color: var(--ink); width: min(100%, 670px); max-width: 100%; max-height: 92vh; max-height: 92dvh; margin: auto auto 0; padding: 16px 14px calc(16px + env(safe-area-inset-bottom)); overflow: auto; }
 dialog::backdrop { background: #0c1537a6; }
+#install-guide { width: min(100%, 400px); }
+#install-guide p { color: var(--muted); margin-top: 10px; }
+#install-guide ol { margin: 12px 0; padding-left: 22px; }
+#install-guide li + li { margin-top: 6px; }
+#install-guide form { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+#install-guide .primary { width: auto; margin-top: 0; }
 .dialog-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; padding: 0 0 8px; }
 .dialog-head h2 { overflow-wrap: anywhere; font-size: clamp(34px, 11vw, 50px); }
 .dialog-head .quiet { flex: none; border-radius: 8px; }
