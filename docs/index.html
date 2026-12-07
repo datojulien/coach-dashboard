@@ -22,7 +22,7 @@
       <button id="install-help" class="quiet" type="button" aria-label="How to install Training Room" hidden>Install</button>
       <button id="signout" class="quiet" hidden>Sign out</button>
     </header>
-    <section id="login" class="panel login">
+    <section id="login" class="panel login" hidden>
       <h2>Welcome back</h2>
       <p>Enter your approved email address to receive a sign-in link.</p>
       <p id="remember-device" hidden>Training Room remembers this device after sign-in. Use Sign out on shared devices.</p>
@@ -55,6 +55,10 @@
       <div class="sync"><div><span id="sync-state" role="status"></span><small id="refresh-state"></small></div><button id="refresh" class="quiet">Refresh</button></div>
       <p id="view-mode" class="notice" hidden>Read-only access</p>
       <p id="notice" role="status" class="status"></p>
+      <div id="notifications" class="notifications" hidden>
+        <button id="notification-toggle" class="action" type="button">Enable workout alerts</button>
+        <span id="notification-status" role="status" class="muted"></span>
+      </div>
       <div id="content"></div>
       <nav id="tabs" aria-label="Main navigation">
         <button data-tab="tracker" aria-current="page"><svg aria-hidden="true"><use href="icons.svg#tracker"/></svg>Tracker</button>

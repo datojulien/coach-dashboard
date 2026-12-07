@@ -5,6 +5,7 @@ import {
 } from "./model.mjs";
 
 const endpoint = "https://lqbvvpfvpxwmjzjdefhf.supabase.co/functions/v1/coach-portal";
+const pushEndpoint = new URL("training-room-push", endpoint).href;
 const $ = (id) => document.getElementById(id);
 const storageKey = "training-room-session-v2";
 const verifierKey = "training-room-pkce-v1";
@@ -18,6 +19,8 @@ let androidInstallPrompt;
 const sharedPagesOrigin = location.hostname.endsWith(".github.io");
 const storageFor = (key) => key === storageKey && sharedPagesOrigin ? sessionStorage : localStorage;
 const redirect = new URL("./", location.href).href;
+const accountAddress = new URL("#account", redirect).href;
+let publicMode = false;
 let session = null;
 let viewToken = null;
 let data = null;
@@ -29,6 +32,7 @@ let exercise = "";
 let activeLoad;
 let generation = 0;
 let lastCheck = 0;
+let pushSetup;
 
 const safe = (input) => String(input ?? "").replace(/[&<>"']/g, (character) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]);
@@ -59,7 +63,7 @@ function openInstallGuide() {
   $("install-android-app").hidden = coachLink;
   $("install-android-link").hidden = !coachLink;
   $("install-ios-fallback").hidden = !ios || !coachLink;
-  $("install-signin").hidden = coachLink;
+  $("install-signin").hidden = coachLink || publicMode;
   updateNativeInstallButton();
   $("install-guide").showModal();
   store(installGuideKey(), true);
@@ -136,15 +140,17 @@ function clear(message = "", keepAccount = false) {
   $("private-link-url").value = "";
   for (const id of ["detail", "summary-dialog", "private-link-dialog"]) if ($(id).open) $(id).close();
   $("app").hidden = $("resume").hidden = $("signout").hidden = true;
+  $("notifications").hidden = true;
   $("signout").textContent = "Sign out";
-  $("login").hidden = false;
+  $("login").hidden = publicMode;
   $("login-message").textContent = message;
 }
 
 function closePrivateView(message = "") {
-  history.replaceState(null, "", new URL(redirect).pathname);
-  clear(message, true);
-  if (!message && session) load();
+  history.replaceState(null, "", redirect);
+  publicMode = true;
+  clear("", true);
+  return load().then(() => { $("notice").textContent = message; });
 }
 
 function accessLost(message) {
@@ -188,7 +194,77 @@ async function api(action, body) {
   }
 }
 
+async function pushRequest(action, subscription) {
+  const response = await fetch(pushEndpoint, {
+    ...(action ? {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, subscription }),
+    } : {}),
+    cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer",
+  });
+  if (!response.ok) throw new Error("Workout alerts couldn’t be updated. Try again.");
+  return response.json();
+}
+
+function showNotificationState(subscription) {
+  $("notification-toggle").textContent = subscription ? "Turn off workout alerts" : "Enable workout alerts";
+}
+
+async function setupNotifications(registration) {
+  if (ios && !standalone()) {
+    $("notifications").hidden = !publicMode;
+    $("notification-toggle").onclick = openInstallGuide;
+    $("notification-status").textContent = "On iPhone, install Training Room first.";
+    return;
+  }
+  if (!registration || !("PushManager" in window) || !("Notification" in window)) return;
+  const { publicKey } = await pushRequest();
+  let subscription = await registration.pushManager.getSubscription();
+  showNotificationState(subscription);
+  $("notifications").hidden = !publicMode;
+  $("notification-toggle").onclick = async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    const status = $("notification-status");
+    status.textContent = "";
+    try {
+      if (subscription) {
+        await pushRequest("unsubscribe", subscription);
+        await subscription.unsubscribe();
+        subscription = null;
+        status.textContent = "Workout alerts are off.";
+      } else {
+        const permission = await Notification.requestPermission();
+        if (permission !== "granted") {
+          status.textContent = "Allow notifications in your device or browser settings.";
+          return;
+        }
+        const encoded = publicKey.replace(/-/g, "+").replace(/_/g, "/");
+        const key = Uint8Array.from(atob(encoded), (byte) => byte.charCodeAt(0));
+        const created = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+        try {
+          await pushRequest("subscribe", created);
+          subscription = created;
+        } catch (error) {
+          await created.unsubscribe();
+          throw error;
+        }
+        status.textContent = "Workout alerts are on.";
+      }
+      showNotificationState(subscription);
+    } catch {
+      status.textContent = "Workout alerts couldn’t be updated. Try again.";
+    } finally { button.disabled = false; }
+  };
+}
+
 function freshSync() {
+  if (publicMode) {
+    $("sync-state").textContent = "Public training log";
+    $("refresh-state").textContent = "";
+    return;
+  }
   const { hevy, opengym, apple, apple_latest_record: received } = data.sync || {};
   const olderThan = (timestamp, hours) => timestamp && Date.now() - Date.parse(timestamp) > hours * 3600000;
   const strengthSync = opengym || hevy;
@@ -201,37 +277,43 @@ function freshSync() {
   $("refresh-state").textContent = "Page refreshed " + stamp(data.fetched_at) + " MYT";
 }
 async function load() {
-  if (!session && !viewToken) return false;
+  if (!publicMode && !session && !viewToken) return false;
   if (activeLoad) return activeLoad;
   const active = generation;
   const shared = viewToken;
-  $("signout").textContent = shared ? (session ? "Open account" : "Sign in") : "Sign out";
   $("refresh").disabled = true;
   if (!data) {
     $("login").hidden = $("resume-retry").hidden = true;
-    $("resume").hidden = $("signout").hidden = false;
+    $("resume").hidden = false;
+    $("signout").hidden = publicMode || Boolean(shared);
     $("resume-status").textContent = "Opening your training log…";
   }
   lastCheck = Date.now();
   const operation = (async () => {
     try {
-      const result = shared ? await request("view_dashboard", {}, shared) : await api("dashboard");
+      const result = publicMode ? await request("public_dashboard", {}, null)
+        : shared ? await request("view_dashboard", {}, shared) : await api("dashboard");
       if (active !== generation) return false;
       data = result;
       if (!month) month = localDay(new Date()).slice(0, 7);
       if (data.role !== "owner" && tab === "manage") tab = "tracker";
       document.querySelector('[data-tab="manage"]').hidden = data.role !== "owner";
+      const showReview = !publicMode || data.coach_feedback;
+      document.querySelector('[data-tab="review"]').hidden = !showReview;
+      if (!showReview && tab === "review") tab = "tracker";
       $("view-mode").hidden = !shared;
-      $("view-mode").textContent = data.role === "reviewer" ? "Coach review access" : "Read-only access";
+      $("view-mode").textContent = data.role === "reviewer" ? "Coach review access · Read-only" : "Read-only access";
       $("login").hidden = $("resume").hidden = true;
-      $("app").hidden = $("signout").hidden = false;
+      $("app").hidden = false;
+      $("signout").hidden = publicMode || Boolean(shared);
       $("notice").textContent = "";
       freshSync();
       render();
+      if (publicMode) pushSetup?.then(() => { if (publicMode && $("notification-toggle").onclick) $("notifications").hidden = false; });
       return true;
     } catch (error) {
       if (active !== generation) return false;
-      if (error.status === 401 || error.status === 403) accessLost(error.message);
+      if (!publicMode && (error.status === 401 || error.status === 403)) accessLost(error.message);
       else if (data) $("notice").textContent = "Refresh failed. Showing the last data loaded in this tab.";
       else {
         $("resume-status").textContent = "Couldn’t open your training log. Check your connection and try again.";
@@ -256,7 +338,7 @@ function workoutRow(workout) {
     if (workout.distance_m > 0) summary.push(distance(workout.distance_m));
     if (workout.apple_health?.average_hr_bpm > 0) summary.push(`${Math.round(workout.apple_health.average_hr_bpm)} bpm avg`);
   }
-  const status = category === "coach"
+  const status = category === "coach" && (!publicMode || data.coach_feedback)
     ? `<span class="tag ${review?.reviewed ? "" : "pending"}">${review?.reviewed ? "Reviewed" : "To review"}</span>` : "";
   return `<button class="workout" data-id="${safe(id)}">
     <span class="bubble ${category}">${icon(category)}</span>
@@ -424,11 +506,11 @@ function manage() {
         <button class="action ${m.enabled ? "danger" : ""}" data-member="${safe(m.email)}" data-enable="${!m.enabled}">
           ${m.enabled ? "Revoke" : "Restore"}</button></div>`).join("")}</section>
     <section class="panel"><h3>Private view links</h3>
-      <p class="notice">Anyone with a link can view your workouts. Anyone with a review link can also write and edit reviews.</p>
+      <p class="notice">These links provide read-only access to workouts and optional coach feedback.</p>
       <form id="private-link-form"><label for="private-link-label">Link label</label>
         <input id="private-link-label" name="label" type="text" required maxlength="48" placeholder="My coach">
         <label for="private-link-access">Link access</label><select id="private-link-access">
-          <option value="view">View workouts and progress</option><option value="review">View and edit reviews</option>
+          <option value="view">View workouts and progress</option><option value="review">View workouts and coach feedback</option>
         </select>
         <button class="primary">Create private link</button></form>
       ${(data.view_links || []).map((link) => `<div class="manage-row"><div><strong>${safe(link.label)}</strong>
@@ -535,7 +617,8 @@ function heartRateChart(points, zones) {
 async function loadAppleEffort(id, target) {
   const active = generation;
   try {
-    const effort = viewToken ? await request("view_apple_effort", { id }, viewToken) : await api("apple_effort", { id });
+    const effort = publicMode ? await request("public_apple_effort", { id }, null)
+      : viewToken ? await request("view_apple_effort", { id }, viewToken) : await api("apple_effort", { id });
     if (active !== generation || !target.isConnected) return;
     const zones = heartRateZones(effort.zone_lower_limits);
     const chart = heartRateChart(effort.graph_points || [], zones);
@@ -571,7 +654,7 @@ function detail(id) {
   }
   const main = `<div class="detail-metrics"><span>${safe(duration(s.duration_s) ?? "Duration unavailable")}</span>
     ${s.distance_m == null ? "" : "<span>" + safe(distance(s.distance_m)) + "</span>"}
-    ${s.category === "coach" ? `<span class="tag ${s.review?.reviewed ? "" : "pending"}">${s.review?.reviewed ? "Reviewed" : "Awaiting review"}</span>` : ""}</div>`;
+    ${s.category === "coach" && (!publicMode || data.coach_feedback) ? `<span class="tag ${s.review?.reviewed ? "" : "pending"}">${s.review?.reviewed ? "Reviewed" : "Awaiting review"}</span>` : ""}</div>`;
   const tables = [...groups.values()].map((sets) => {
     const pulse = (rate) => Number.isFinite(rate?.avg) && Number.isFinite(rate?.max) ? `${rate.avg} / ${rate.max}` : "—";
     const cells = [
@@ -589,12 +672,14 @@ function detail(id) {
         ${cells.map(({ field, render }) => `<td>${safe(set[field] == null ? "—" : render ? render(set[field]) : set[field])}</td>`).join("")}</tr>`).join("")}
       </tbody></table></div></section>`;
   }).join("");
-  const review = s.category === "coach" && (!viewToken || data.role === "reviewer") ? `<section class="detail-section"><h3>Coach feedback</h3>
+  const editable = data.role === "owner";
+  const review = s.category === "coach" && editable ? `<section class="detail-section"><h3>Coach feedback</h3>
     ${s.review?.reviewed_at ? `<p class="muted">Reviewed ${stamp(s.review.reviewed_at)} MYT</p>` : ""}
     <form id="review-form" data-id="${safe(id)}"><label for="feedback">Notes</label>
       <textarea id="feedback" maxlength="2000" placeholder="Technique or next steps">${safe(s.review?.feedback)}</textarea>
       <label class="checkbox"><input type="checkbox" id="reviewed" ${s.review?.reviewed ? "checked" : ""}> Mark as reviewed</label>
-      <button class="primary">Save review</button></form></section>` : "";
+      <button class="primary">Save review</button></form></section>` : s.review?.feedback
+      ? `<section class="detail-section"><h3>Coach feedback</h3><p class="coach-feedback">${safe(s.review.feedback)}</p></section>` : "";
   const classification = data.role === "owner" ? `<section class="detail-section"><form id="classification-form" data-id="${safe(id)}">
     <label for="classification">Workout classification</label><select id="classification">
       <option value="">Use routine and activity rules</option>
@@ -625,9 +710,7 @@ async function change(button, action, body, id) {
   button.disabled = true;
   const active = generation;
   try {
-    const result = viewToken && action === "review"
-      ? await request("view_review", body, viewToken)
-      : await api(action, body);
+    const result = await api(action, body);
     const refreshed = await load();
     if (active !== generation) return;
     if (id && refreshed) detail(id);
@@ -701,7 +784,6 @@ $("copy-sign-in").onclick = async () => {
   }
 };
 $("signout").onclick = () => {
-  if (viewToken) return closePrivateView();
   const access = session?.access_token;
   clear("Signed out.");
   if (access) request("logout", {}, access).catch(() => {});
@@ -775,7 +857,7 @@ $("content").addEventListener("submit", async (event) => {
     if (created?.url) {
       $("private-link-url").value = created.url;
       $("private-link-scope").textContent = created.can_review
-        ? "Anyone with this link can view your workouts and edit coach reviews. Copy it now and share it privately."
+        ? "Anyone with this link can read your workouts and coach feedback."
         : "Anyone with this link can view your workouts. Copy it now and share it privately.";
       $("private-link-dialog").showModal();
     }
@@ -795,11 +877,11 @@ $("detail-body").addEventListener("submit", (event) => {
   }
 });
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && (session || viewToken) && Date.now() - lastCheck > 120000) load();
+  if (!document.hidden && (publicMode || session || viewToken) && Date.now() - lastCheck > 120000) load();
 });
 addEventListener("storage", (event) => {
   if (event.key !== storageKey || event.newValue) return;
-  if (viewToken) session = null;
+  if (publicMode || viewToken) session = null;
   else clear("Signed out.");
 });
 
@@ -808,7 +890,9 @@ async function handleCallback() {
   const fragment = new URLSearchParams(callback.hash.slice(1));
   if (!callback.searchParams.has("code") && !fragment.has("code") &&
       !callback.searchParams.has("error") && !fragment.has("error")) return false;
-  history.replaceState(null, "", new URL(redirect).pathname);
+  publicMode = false;
+  clear("", true);
+  history.replaceState(null, "", accountAddress);
   if (callback.searchParams.has("code") || fragment.has("code")) {
     try { await completeSignIn(callback); } catch (error) { $("login-message").textContent = error.message; }
   } else {
@@ -823,20 +907,26 @@ session = stored(storageKey);
 async function openAddress() {
   const view = new URLSearchParams(location.hash.slice(1)).get("view");
   if (view !== null) {
+    publicMode = false;
     clear("", true);
     if (sharedPagesOrigin || !/^trv_[A-Za-z0-9_-]{43}$/.test(view)) {
-      closePrivateView("This private view link is invalid. Ask the owner for a new link.");
-      return;
+      return closePrivateView("This private view link is invalid or has been revoked.");
     }
     viewToken = view;
     if (await load()) offerInstallGuide();
     return;
   }
-  if (viewToken) clear("", true);
   if (await handleCallback()) return;
-  if (session) await load();
+  publicMode = location.hash !== "#account";
+  clear("", true);
+  if (publicMode || session) await load();
   offerInstallGuide();
 }
 addEventListener("hashchange", openAddress);
+if ("serviceWorker" in navigator) {
+  pushSetup = navigator.serviceWorker.register("sw.js")
+    .then(() => navigator.serviceWorker.ready)
+    .then(setupNotifications)
+    .catch(() => {});
+}
 await openAddress();
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});

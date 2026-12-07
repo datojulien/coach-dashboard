@@ -135,6 +135,9 @@ def check_site(browser, size, color, out, url, server):
                 status, result = (401, {"error": "Sign in again"}) if mode == "expired" else (403, {"error": "Access not authorised"})
             else:
                 result = fixtures
+        elif body["action"] == "public_dashboard":
+            assert not authorization
+            result = {**fixtures, "role": "public", "coach_feedback": True}
         elif body["action"] == "create_view_link":
             link = review_link if body["can_review"] else view_link
             assert owner and body["label"] == link["label"]
@@ -155,13 +158,10 @@ def check_site(browser, size, color, out, url, server):
                     ]
             else:
                 status, result = 403, {"error": "This private view link is invalid or has been revoked."}
-        elif body["action"] in ("review", "view_review"):
-            if body["action"] == "view_review" and (authorization != f"Bearer {REVIEW_TOKEN}" or review_link not in fixtures["view_links"]):
-                status, result = 403, {"error": "This private view link is invalid or has been revoked."}
-            else:
-                assert body["id"] == review_workout["id"]
-                review_workout["review"] = {"reviewed": body["reviewed"], "feedback": body["feedback"]}
-        elif body["action"] in ("apple_effort", "view_apple_effort"):
+        elif body["action"] == "review":
+            assert owner and body["id"] == review_workout["id"]
+            review_workout["review"] = {"reviewed": body["reviewed"], "feedback": body["feedback"]}
+        elif body["action"] in ("apple_effort", "view_apple_effort", "public_apple_effort"):
             assert body["id"] in ("strength-apple", "cardio-apple")
             strength = body["id"] == "strength-apple"
             missing = {0, *range(11, 16), *range(35, 41), 71} if strength else set()
@@ -183,7 +183,7 @@ def check_site(browser, size, color, out, url, server):
 
     server.api_callback = intercept
     try:
-        page.goto(url)
+        page.goto(url + "#account")
         app = page.locator("#app")
         expect(app).to_be_hidden()
         if out and size["width"] == 390 and color == "light":
@@ -207,7 +207,7 @@ def check_site(browser, size, color, out, url, server):
             callback = mail_page.get_by_role("textbox", name="Link to copy into the home-screen app")
             expect(callback).to_be_visible()
             expect(callback).to_have_value(url + "#code=fixture-auth-code-abcd")
-            assert mail_page.url == url
+            assert mail_page.url == url + "#account"
             mail_page.get_by_role("button", name="Copy sign-in link").click()
             if color == "light":
                 expect(mail_page.get_by_text("Link copied.", exact=False)).to_be_visible()
@@ -223,7 +223,7 @@ def check_site(browser, size, color, out, url, server):
             page.goto(url + "#code=fixture-auth-code-abcd")
         expect(page.get_by_role("heading", name="This week")).to_be_visible()
         expect(page.get_by_text("Workout history")).to_be_visible()
-        assert page.url == url
+        assert page.url == url + "#account"
         expect(page.get_by_role("button", name="Manage")).to_be_visible() if owner else expect(
             page.get_by_role("button", name="Manage")).to_be_hidden()
         assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
@@ -291,11 +291,14 @@ def check_site(browser, size, color, out, url, server):
             page.screenshot(path=str(out / "training-room-workout.png"))
         if out and size["width"] == 390:
             page.locator(".apple-health").screenshot(path=str(out / f"training-room-heart-zones-{color}.png"))
-        page.get_by_label("Notes").fill("<img src=x onerror=alert(1)> Fixture review")
-        page.get_by_text("Mark as reviewed").click()
-        page.get_by_role("button", name="Save review").click()
-        expect(page.get_by_text("Saved.", exact=True)).to_be_visible()
-        expect(page.get_by_label("Notes")).to_have_value("<img src=x onerror=alert(1)> Fixture review")
+        if owner:
+            page.get_by_label("Notes").fill("<img src=x onerror=alert(1)> Fixture review")
+            page.get_by_text("Mark as reviewed").click()
+            page.get_by_role("button", name="Save review").click()
+            expect(page.get_by_text("Saved.", exact=True)).to_be_visible()
+            expect(page.get_by_label("Notes")).to_have_value("<img src=x onerror=alert(1)> Fixture review")
+        else:
+            expect(page.get_by_role("button", name="Save review")).to_be_hidden()
         assert not page.locator("img[src=x]").count()
         page.get_by_role("button", name="Close workout details").click()
 
@@ -306,7 +309,7 @@ def check_site(browser, size, color, out, url, server):
         if out and size["width"] == 390 and color == "light":
             page.screenshot(path=str(out / "training-room-progress.png"))
         page.get_by_role("button", name="Review", exact=True).click()
-        expect(page.get_by_role("heading", name="Reviewed · 1")).to_be_visible()
+        expect(page.get_by_role("heading", name=f"Reviewed · {int(owner)}")).to_be_visible()
         if owner:
             page.get_by_role("button", name="Manage", exact=True).click()
             expect(page.get_by_role("heading", name="Routines to confirm")).to_be_visible()
@@ -350,12 +353,7 @@ def check_site(browser, size, color, out, url, server):
             expect(shared_page.get_by_role("button", name="Save review")).to_be_hidden()
             expect(shared_page.get_by_text("Fixture review", exact=False)).to_be_hidden()
             shared_page.get_by_role("button", name="Close workout details").click()
-            sign_in = viewer.new_page()
-            sign_in.goto(share_url)
-            sign_in.get_by_role("button", name="Sign in", exact=True).click()
-            expect(sign_in.get_by_role("heading", name="Welcome back")).to_be_visible()
-            assert sign_in.url == url
-            sign_in.close()
+            expect(shared_page.get_by_role("button", name="Sign in", exact=True)).to_be_hidden()
             page.get_by_label("Link label").fill(review_link["label"])
             page.get_by_label("Link access").select_option("review")
             page.get_by_role("button", name="Create private link").click()
@@ -368,22 +366,19 @@ def check_site(browser, size, color, out, url, server):
             expect(reviewer.get_by_role("button", name="Manage", exact=True)).to_be_hidden()
             reviewer.get_by_role("button", name="Review", exact=True).click()
             reviewer.get_by_role("button", name="Push 7.1", exact=False).first.click()
-            expect(reviewer.get_by_label("Notes")).to_have_value("<img src=x onerror=alert(1)> Fixture review")
-            reviewer.get_by_label("Notes").fill("Saved from a private coach link.")
-            reviewer.get_by_role("button", name="Save review").click()
-            expect(reviewer.get_by_text("Saved.", exact=True)).to_be_visible()
-            assert review_workout["review"]["feedback"] == "Saved from a private coach link."
-            assert "view_review" in submitted
+            expect(reviewer.get_by_text("<img src=x onerror=alert(1)> Fixture review", exact=True)).to_be_visible()
+            expect(reviewer.get_by_role("button", name="Save review")).to_be_hidden()
             page.get_by_role("button", name="Revoke link for Review link").click()
             expect(page.get_by_role("button", name="Revoke link for Review link")).to_be_hidden()
-            reviewer.get_by_role("button", name="Save review").click()
+            reviewer.get_by_role("button", name="Close workout details").click()
+            reviewer.get_by_role("button", name="Refresh", exact=True).click()
             expect(reviewer.get_by_text("This private view link is invalid or has been revoked.")).to_be_visible()
             expect(reviewer.get_by_role("dialog")).to_be_hidden()
             page.get_by_role("button", name="Revoke link for Test coach").click()
             expect(page.get_by_role("button", name="Revoke link for Test coach")).to_be_hidden()
             shared_page.get_by_role("button", name="Refresh", exact=True).click()
             expect(shared_page.get_by_text("This private view link is invalid or has been revoked.")).to_be_visible()
-            expect(shared_page.get_by_role("heading", name="Workout history")).to_be_hidden()
+            expect(shared_page.get_by_role("heading", name="Workout history")).to_be_visible()
             expect(shared_page.get_by_role("heading", name="Coach review")).to_be_hidden()
             assert shared_page.url == url
             assert shared_page.evaluate("localStorage.length === 0")
@@ -417,11 +412,24 @@ def check_site(browser, size, color, out, url, server):
             assert "Stair Climbing" in copied and "Push 7.1" not in copied
 
         reopened = context.new_page()
-        reopened.goto(url)
+        reopened.goto(url + "#account")
         expect(reopened.get_by_role("heading", name="This week")).to_be_visible()
         expect(reopened.get_by_role("heading", name="Welcome back")).to_be_hidden()
         assert submitted.count("login") == 1
         reopened.close()
+
+        if owner:
+            visitor = context.new_page()
+            visitor.goto(url)
+            expect(visitor.get_by_text("Public training log")).to_be_visible()
+            expect(visitor.get_by_label("Email address")).to_be_hidden()
+            expect(visitor.get_by_role("button", name="Manage")).to_be_hidden()
+            visitor.get_by_role("button", name="Push 7.1", exact=False).first.click()
+            expect(visitor.get_by_role("heading", name="Dumbbell Bench Press")).to_be_visible()
+            expect(visitor.get_by_role("img", name="Heart-rate trend", exact=False)).to_be_visible()
+            expect(visitor.get_by_text("<img src=x onerror=alert(1)> Fixture review", exact=True)).to_be_visible()
+            expect(visitor.get_by_role("button", name="Save review")).to_be_hidden()
+            visitor.close()
 
         mode = "offline"
         page.get_by_role("button", name="Refresh", exact=True).click()
@@ -472,8 +480,8 @@ def check_site(browser, size, color, out, url, server):
 def check_install_help(browser, device, url, screenshots, server):
     ios = "iPhone" in device["user_agent"]
     server.api_callback = lambda body, token: (
-        (200, {"role": "reviewer", "sessions": [], "fetched_at": datetime.now().isoformat()})
-        if body.get("action") == "view_dashboard" and token == f"Bearer {REVIEW_TOKEN}"
+        (200, {"role": "reviewer" if token else "public", "sessions": [], "fetched_at": datetime.now().isoformat()})
+        if body.get("action") == "public_dashboard" or (body.get("action") == "view_dashboard" and token == f"Bearer {REVIEW_TOKEN}")
         else (403, {"error": "Access not authorised"})
     )
     context = browser.new_context(**device, service_workers="block")
@@ -500,7 +508,8 @@ def check_install_help(browser, device, url, screenshots, server):
             expect(guide.get_by_role("button", name="Install app")).to_be_hidden()
         guide.get_by_role("button", name="Done").click()
         expect(guide).to_be_hidden()
-        expect(page.get_by_label("Email address")).to_be_enabled()
+        expect(page.get_by_text("Public training log")).to_be_visible()
+        expect(page.get_by_label("Email address")).to_be_hidden()
         page.reload()
         opener = page.get_by_role("button", name="How to install")
         expect(opener).to_be_visible()
@@ -531,15 +540,69 @@ def check_install_help(browser, device, url, screenshots, server):
 
     context = browser.new_context(**device, service_workers="block")
     try:
+        route_test_api(context)
         page = context.new_page()
         page.goto(url + "#error=expired")
         expect(page.get_by_role("status").filter(has_text="expired")).to_be_visible()
         expect(page.locator("#install-guide")).to_be_hidden()
         context.add_init_script('Object.defineProperty(navigator, "standalone", {value: true})')
         page.goto(url)
-        expect(page.get_by_label("Email address")).to_be_visible()
+        expect(page.get_by_text("Public training log")).to_be_visible()
+        expect(page.get_by_label("Email address")).to_be_hidden()
         expect(page.get_by_role("button", name="How to install")).to_be_hidden()
         expect(page.locator("#install-guide")).to_be_hidden()
+    finally:
+        context.close()
+
+
+def check_public_notifications(browser, url, server):
+    server.api_callback = lambda body, token: (
+        (200, {"role": "public", "sessions": [], "fetched_at": datetime.now().isoformat()})
+        if body.get("action") == "public_dashboard" and token is None
+        else (403, {"error": "Access not authorised"})
+    )
+    context = browser.new_context()
+    try:
+        route_test_api(context)
+        context.add_init_script("""
+          const fetchAPI = window.fetch.bind(window);
+          window.fetch = (url, options) => fetchAPI(String(url).replace(
+            'https://lqbvvpfvpxwmjzjdefhf.supabase.co/functions/v1/training-room-push',
+            location.origin + '/__push_fixture__'
+          ), options);
+          Notification.requestPermission = async () => 'granted';
+          let subscription = null;
+          Object.defineProperty(ServiceWorkerRegistration.prototype, 'pushManager', { get() {
+            return {
+              getSubscription: async () => subscription,
+              subscribe: async (options) => {
+                if (!options.userVisibleOnly || options.applicationServerKey.length !== 65) throw Error('Invalid push options');
+                subscription = {
+                  toJSON: () => ({ endpoint: 'https://fcm.googleapis.com/mock', keys: {} }),
+                  unsubscribe: async () => { subscription = null; return true; },
+                };
+                return subscription;
+              },
+            };
+          }});
+        """)
+        page = context.new_page()
+        actions = []
+
+        def push_api(route):
+            if route.request.method == "GET":
+                route.fulfill(json={"publicKey": "B" + "A" * 86})
+                return
+            actions.append(route.request.post_data_json["action"])
+            route.fulfill(json={"ok": True})
+
+        page.route("**/__push_fixture__", push_api)
+        page.goto(url)
+        page.get_by_role("button", name="Enable workout alerts").click()
+        expect(page.get_by_text("Workout alerts are on.")).to_be_visible()
+        page.get_by_role("button", name="Turn off workout alerts").click()
+        expect(page.get_by_text("Workout alerts are off.")).to_be_visible()
+        assert actions == ["subscribe", "unsubscribe"]
     finally:
         context.close()
 
@@ -558,6 +621,9 @@ def main():
             with getattr(browsers, engine).launch() as browser:
                 check_install_help(browser, browsers.devices[device], url, args.screenshots, server)
                 print(f"PASS {engine} mobile install guide")
+                if engine == "chromium":
+                    check_public_notifications(browser, url, server)
+                    print("PASS public workout alert opt-in and opt-out")
         for engine, width, height, color in (
             ("webkit", 390, 844, "light"), ("webkit", 390, 844, "dark"),
             ("webkit", 320, 700, "light"), ("chromium", 412, 915, "dark"), ("chromium", 1366, 900, "light"),

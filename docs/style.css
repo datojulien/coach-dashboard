@@ -110,6 +110,8 @@ select {
 .danger { color: var(--danger); }
 .sync { display: flex; justify-content: space-between; align-items: center; gap: 5px; padding-block: 2px; color: var(--hero-subtle); font-size: 11px; line-height: 1.45; }
 .sync small { display: block; margin-top: 2px; font-size: inherit; }
+.notifications { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-block: 8px; }
+.coach-feedback { white-space: pre-wrap; overflow-wrap: anywhere; }
 .week-summary { margin-bottom: 16px; }
 .week-band { padding-block: 11px 14px; }
 .week-band h2 { font-size: clamp(48px, 13vw, 66px); line-height: .89; }
