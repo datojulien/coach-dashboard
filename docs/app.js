@@ -142,9 +142,9 @@ function clear(message = "", keepAccount = false) {
   $("link-help").open = false;
   $("notice").textContent = $("sync-state").textContent = $("refresh-state").textContent = "";
   $("private-link-url").value = "";
-  for (const id of ["detail", "summary-dialog", "private-link-dialog"]) if ($(id).open) $(id).close();
+  for (const id of ["detail", "summary-dialog", "private-link-dialog", "install-guide"]) if ($(id).open) $(id).close();
   $("app").hidden = $("resume").hidden = $("signout").hidden = true;
-  $("notifications").hidden = true;
+  $("notifications").hidden = $("install-help").hidden = true;
   $("signout").textContent = "Sign out";
   $("login").hidden = publicMode;
   $("login-message").textContent = message;
@@ -1006,7 +1006,7 @@ async function openAddress() {
   publicMode = location.hash !== "#account";
   clear("", true);
   if (publicMode || session) await load();
-  offerInstallGuide();
+  if (publicMode) offerInstallGuide();
 }
 addEventListener("hashchange", openAddress);
 if ("serviceWorker" in navigator) {

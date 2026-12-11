@@ -498,6 +498,10 @@ def check_install_help(browser, device, url, screenshots, server):
     try:
         route_test_api(context)
         page = context.new_page()
+        page.goto(url + "#account")
+        expect(page.get_by_label("Username")).to_be_visible()
+        expect(page.get_by_role("dialog", name="Add to Home Screen")).to_be_hidden()
+        expect(page.get_by_role("button", name="How to install Training Room")).to_be_hidden()
         page.goto(url)
         guide = page.get_by_role("dialog", name="Add to Home Screen")
         expect(guide).to_be_visible()
