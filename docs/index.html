@@ -24,12 +24,41 @@
     </header>
     <section id="login" class="panel login" hidden>
       <h2>Welcome back</h2>
-      <p>Enter your approved email address to receive a sign-in link.</p>
       <p id="remember-device" hidden>Training Room remembers this device after sign-in. Use Sign out on shared devices.</p>
-      <form id="login-form">
-        <label for="email">Email address</label>
-        <input id="email" type="email" inputmode="email" required autocomplete="email" autocapitalize="off" spellcheck="false" maxlength="254" placeholder="you@example.com">
-        <button type="submit" class="primary">Send sign-in link</button>
+      <div id="login-options">
+        <form id="owner-login-form" method="post">
+          <label for="username">Username</label>
+          <input id="username" required autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="64">
+          <label for="password">Password</label>
+          <input id="password" type="password" autocomplete="current-password" required maxlength="72">
+          <button type="submit" class="primary">Sign in</button>
+        </form>
+        <details>
+          <summary>Set up or reset the owner password</summary>
+          <form data-email-action="owner_recovery" method="post">
+            <label for="owner-email">Owner email address</label>
+            <input id="owner-email" type="email" required autocomplete="email" autocapitalize="off" spellcheck="false" maxlength="254">
+            <button type="submit" class="action">Send owner setup link</button>
+          </form>
+        </details>
+        <details>
+          <summary>Coach email sign-in</summary>
+          <form data-email-action="login" method="post">
+            <label for="email">Coach email address</label>
+            <input id="email" type="email" required autocomplete="email" autocapitalize="off" spellcheck="false" maxlength="254">
+            <button type="submit" class="action">Send coach sign-in link</button>
+          </form>
+        </details>
+      </div>
+      <form id="owner-setup-form" method="post" hidden>
+        <h3>Choose your owner password</h3>
+        <p>Use at least 12 characters.</p>
+        <label for="new-password">New password</label>
+        <input id="new-password" type="password" autocomplete="new-password" required minlength="12" maxlength="72">
+        <label for="confirm-password">Confirm new password</label>
+        <input id="confirm-password" type="password" autocomplete="new-password" required minlength="12" maxlength="72">
+        <button type="submit" class="primary">Save owner password</button>
+        <button id="cancel-owner-setup" type="button" class="quiet">Cancel</button>
       </form>
       <details id="link-help">
         <summary>Finish sign-in from the home-screen app</summary>
@@ -86,7 +115,7 @@
       If the switch is missing, use the <strong>Open URLs</strong> action in Shortcuts with your full coach link,
       then choose <strong>Add to Home Screen</strong>.
     </p>
-    <p id="install-signin">Open the icon and sign in with your approved email on this device.</p>
+    <p id="install-signin">Open the icon to view your workouts.</p>
     <form method="dialog">
       <button id="install-native" class="primary" type="button" hidden>Install app</button>
       <button class="action" autofocus>Done</button>

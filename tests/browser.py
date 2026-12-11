@@ -125,7 +125,11 @@ def check_site(browser, size, color, out, url, server):
             return None
 
         status, result = 200, {"ok": True}
-        if body["action"] == "login":
+        if body["action"] == "owner_password_login":
+            assert owner and not authorization
+            assert body["username"] == "julien" and body["password"] == "synthetic-owner-password"
+            result = SESSION
+        elif body["action"] == "login":
             assert len(body["challenge"]) == 43 and body["redirect"] == url
         elif body["action"] == "exchange":
             assert body["code"] == "fixture-auth-code-abcd" and len(body["verifier"]) == 43
@@ -188,39 +192,45 @@ def check_site(browser, size, color, out, url, server):
         expect(app).to_be_hidden()
         if out and size["width"] == 390 and color == "light":
             page.screenshot(path=str(out / "training-room-login.png"))
-        page.get_by_label("Email address").fill("owner@example.test" if owner else "coach@example.test")
-        page.get_by_role("button", name="Send sign-in link").click()
-        expect(page.get_by_role("status").filter(has_text="open the latest sign-in link")).to_be_visible()
-        if browser.browser_type.name == "webkit":
-            # Separate browser/PWA storage. Safari displays a pasteable PKCE callback.
-            mail = browser.new_context()
-            if color == "light":
-                mail.add_init_script("""Object.defineProperty(navigator, "clipboard", {value: {
-                    writeText: async (text) => { window.copiedLink = text; }
-                }})""")
-            else:
-                mail.add_init_script("""Object.defineProperty(navigator, "clipboard", {value: {
-                    writeText: async () => { throw new Error("Clipboard unavailable"); }
-                }})""")
-            mail_page = mail.new_page()
-            mail_page.goto(url + "#code=fixture-auth-code-abcd")
-            callback = mail_page.get_by_role("textbox", name="Link to copy into the home-screen app")
-            expect(callback).to_be_visible()
-            expect(callback).to_have_value(url + "#code=fixture-auth-code-abcd")
-            assert mail_page.url == url + "#account"
-            mail_page.get_by_role("button", name="Copy sign-in link").click()
-            if color == "light":
-                expect(mail_page.get_by_text("Link copied.", exact=False)).to_be_visible()
-                assert mail_page.evaluate("window.copiedLink") == callback.input_value()
-            else:
-                expect(mail_page.get_by_text("Copy the selected link", exact=False)).to_be_visible()
-                assert callback.evaluate("field => field.selectionEnd === field.value.length")
-            expect(page.locator("#link-help")).to_have_js_property("open", True)
-            page.get_by_label("Sign-in link", exact=True).fill(callback.input_value())
-            page.get_by_role("button", name="Finish signing in").click()
-            mail.close()
+        if owner:
+            page.get_by_label("Username").fill("julien")
+            page.get_by_label("Password", exact=True).fill("synthetic-owner-password")
+            page.get_by_role("button", name="Sign in", exact=True).click()
         else:
-            page.goto(url + "#code=fixture-auth-code-abcd")
+            page.get_by_text("Coach email sign-in", exact=True).click()
+            page.get_by_label("Coach email address").fill("coach@example.test")
+            page.get_by_role("button", name="Send coach sign-in link").click()
+            expect(page.get_by_role("status").filter(has_text="open the latest sign-in link")).to_be_visible()
+            if browser.browser_type.name == "webkit":
+                # Separate browser/PWA storage. Safari displays a pasteable PKCE callback.
+                mail = browser.new_context()
+                if color == "light":
+                    mail.add_init_script("""Object.defineProperty(navigator, "clipboard", {value: {
+                        writeText: async (text) => { window.copiedLink = text; }
+                    }})""")
+                else:
+                    mail.add_init_script("""Object.defineProperty(navigator, "clipboard", {value: {
+                        writeText: async () => { throw new Error("Clipboard unavailable"); }
+                    }})""")
+                mail_page = mail.new_page()
+                mail_page.goto(url + "#code=fixture-auth-code-abcd")
+                callback = mail_page.get_by_role("textbox", name="Link to copy into the home-screen app")
+                expect(callback).to_be_visible()
+                expect(callback).to_have_value(url + "#code=fixture-auth-code-abcd")
+                assert mail_page.url == url + "#account"
+                mail_page.get_by_role("button", name="Copy sign-in link").click()
+                if color == "light":
+                    expect(mail_page.get_by_text("Link copied.", exact=False)).to_be_visible()
+                    assert mail_page.evaluate("window.copiedLink") == callback.input_value()
+                else:
+                    expect(mail_page.get_by_text("Copy the selected link", exact=False)).to_be_visible()
+                    assert callback.evaluate("field => field.selectionEnd === field.value.length")
+                expect(page.locator("#link-help")).to_have_js_property("open", True)
+                page.get_by_label("Sign-in link", exact=True).fill(callback.input_value())
+                page.get_by_role("button", name="Finish signing in").click()
+                mail.close()
+            else:
+                page.goto(url + "#code=fixture-auth-code-abcd")
         expect(page.get_by_role("heading", name="This week")).to_be_visible()
         expect(page.get_by_text("Workout history")).to_be_visible()
         assert page.url == url + "#account"
@@ -415,14 +425,14 @@ def check_site(browser, size, color, out, url, server):
         reopened.goto(url + "#account")
         expect(reopened.get_by_role("heading", name="This week")).to_be_visible()
         expect(reopened.get_by_role("heading", name="Welcome back")).to_be_hidden()
-        assert submitted.count("login") == 1
+        assert submitted.count("owner_password_login" if owner else "login") == 1
         reopened.close()
 
         if owner:
             visitor = context.new_page()
             visitor.goto(url)
             expect(visitor.get_by_text("Public training log")).to_be_visible()
-            expect(visitor.get_by_label("Email address")).to_be_hidden()
+            expect(visitor.locator("#login")).to_be_hidden()
             expect(visitor.get_by_role("button", name="Manage")).to_be_hidden()
             visitor.get_by_role("button", name="Push 7.1", exact=False).first.click()
             expect(visitor.get_by_role("heading", name="Dumbbell Bench Press")).to_be_visible()
@@ -509,7 +519,7 @@ def check_install_help(browser, device, url, screenshots, server):
         guide.get_by_role("button", name="Done").click()
         expect(guide).to_be_hidden()
         expect(page.get_by_text("Public training log")).to_be_visible()
-        expect(page.get_by_label("Email address")).to_be_hidden()
+        expect(page.locator("#login")).to_be_hidden()
         page.reload()
         opener = page.get_by_role("button", name="How to install")
         expect(opener).to_be_visible()
@@ -548,7 +558,7 @@ def check_install_help(browser, device, url, screenshots, server):
         context.add_init_script('Object.defineProperty(navigator, "standalone", {value: true})')
         page.goto(url)
         expect(page.get_by_text("Public training log")).to_be_visible()
-        expect(page.get_by_label("Email address")).to_be_hidden()
+        expect(page.locator("#login")).to_be_hidden()
         expect(page.get_by_role("button", name="How to install")).to_be_hidden()
         expect(page.locator("#install-guide")).to_be_hidden()
     finally:
@@ -607,6 +617,54 @@ def check_public_notifications(browser, url, server):
         context.close()
 
 
+def check_owner_password_setup(browser, url, server):
+    code = "11111111-2a08-4a00-8acb-111111111111"
+    password = "synthetic-owner-password"
+    actions = []
+
+    def intercept(body, token):
+        assert not token
+        actions.append(body["action"])
+        if body["action"] == "owner_recovery":
+            assert body["email"] == "owner@example.test" and len(body["challenge"]) == 43
+            return 200, {"ok": True}
+        if body["action"] == "owner_password_setup":
+            assert body["code"] == code and len(body["verifier"]) == 43 and body["password"] == password
+            return 200, {"username": "julien"}
+        return 401, {"error": "Check your username and password."}
+
+    server.api_callback = intercept
+    with browser.new_context() as context, browser.new_context() as email_context:
+        route_test_api(context)
+        context.add_init_script('Object.defineProperty(navigator, "standalone", {value: true})')
+        page = context.new_page()
+        page.goto(url + "#account")
+        page.get_by_label("Username").fill("julien")
+        page.get_by_label("Password", exact=True).fill("incorrect")
+        page.get_by_role("button", name="Sign in", exact=True).click()
+        expect(page.get_by_text("Check your username and password.")).to_be_visible()
+        expect(page.get_by_label("Password", exact=True)).to_have_value("")
+        page.get_by_text("Set up or reset the owner password", exact=True).click()
+        page.get_by_label("Owner email address").fill("owner@example.test")
+        page.get_by_role("button", name="Send owner setup link").click()
+        expect(page.get_by_text("open the latest sign-in link", exact=False)).to_be_visible()
+        callback = url + "#code=" + code
+        mail = email_context.new_page()
+        mail.goto(callback)
+        expect(mail.get_by_role("textbox", name="Link to copy into the home-screen app")).to_have_value(callback)
+        expect(mail.get_by_label("New password", exact=True)).to_be_hidden()
+        page.get_by_label("Sign-in link", exact=True).fill(callback)
+        page.get_by_role("button", name="Finish signing in").click()
+        expect(page.get_by_role("heading", name="Choose your owner password")).to_be_visible()
+        page.get_by_label("New password", exact=True).fill(password)
+        page.get_by_label("Confirm new password").fill(password)
+        page.get_by_role("button", name="Save owner password").click()
+        expect(page.get_by_text("Password saved.", exact=False)).to_be_visible()
+        expect(page.get_by_label("Username")).to_have_value("julien")
+        assert actions == ["owner_password_login", "owner_recovery", "owner_password_setup"]
+        assert page.evaluate("localStorage.length === 0")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--screenshots", type=Path)
@@ -621,6 +679,8 @@ def main():
             with getattr(browsers, engine).launch() as browser:
                 check_install_help(browser, browsers.devices[device], url, args.screenshots, server)
                 print(f"PASS {engine} mobile install guide")
+                check_owner_password_setup(browser, url, server)
+                print(f"PASS {engine} owner setup and password sign-in validation")
                 if engine == "chromium":
                     check_public_notifications(browser, url, server)
                     print("PASS public workout alert opt-in and opt-out")

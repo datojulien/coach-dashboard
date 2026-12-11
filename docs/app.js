@@ -32,6 +32,7 @@ let exercise = "";
 let activeLoad;
 let generation = 0;
 let lastCheck = 0;
+let ownerSetup = null;
 let pushSetup;
 
 const safe = (input) => String(input ?? "").replace(/[&<>"']/g, (character) =>
@@ -134,6 +135,9 @@ function clear(message = "", keepAccount = false) {
   $("detail-body").replaceChildren();
   $("detail-title").textContent = $("detail-date").textContent = "";
   $("summary-text").value = $("callback-copy").value = $("callback").value = $("email").value = "";
+  $("owner-email").value = "";
+  $("owner-login-form").reset();
+  closeOwnerSetup();
   $("callback-transfer").hidden = true;
   $("link-help").open = false;
   $("notice").textContent = $("sync-state").textContent = $("refresh-state").textContent = "";
@@ -501,7 +505,7 @@ function manage() {
     <section class="panel"><h3>Coach access</h3><form id="member-form"><label for="coach-email">Coach’s email</label>
       <input id="coach-email" type="email" required autocomplete="off" maxlength="254" placeholder="coach@example.com">
       <button class="primary">Grant access</button></form>
-      <p class="notice">Your coach can request a sign-in link after you grant access. Share the Training Room address with them directly.</p>
+      <p class="notice">Approved coaches can use Coach email sign-in on the account page.</p>
       ${data.members.map((m) => `<div class="manage-row"><strong>${safe(m.email)}</strong>
         <button class="action ${m.enabled ? "danger" : ""}" data-member="${safe(m.email)}" data-enable="${!m.enabled}">
           ${m.enabled ? "Revoke" : "Restore"}</button></div>`).join("")}</section>
@@ -727,6 +731,14 @@ async function change(button, action, body, id) {
 function urlToken(bytes) {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
+
+function closeOwnerSetup() {
+  ownerSetup = null;
+  $("owner-setup-form").reset();
+  $("owner-setup-form").hidden = true;
+  $("login-options").hidden = false;
+}
+
 async function completeSignIn(url) {
   const home = new URL(redirect);
   if (url.origin !== home.origin || url.pathname !== home.pathname) throw new Error("Paste a callback from this Training Room address.");
@@ -738,6 +750,17 @@ async function completeSignIn(url) {
     $("callback-transfer").hidden = false;
     throw new Error("Copy this sign-in link and return to the app where you requested it.");
   }
+  if (verifier.action === "owner_recovery") {
+    ownerSetup = { code, verifier: verifier.value, expires: verifier.until };
+    $("owner-setup-form").hidden = false;
+    $("login-options").hidden = true;
+    $("link-help").open = false;
+    $("callback-transfer").hidden = true;
+    $("callback-copy").value = $("callback").value = $("owner-email").value = "";
+    $("login-message").textContent = "";
+    $("new-password").focus();
+    return;
+  }
   const next = await request("exchange", { code, verifier: verifier.value }, null);
   saveSession(next);
   store(verifierKey, null);
@@ -746,23 +769,86 @@ async function completeSignIn(url) {
   await load();
 }
 
-$("login-form").addEventListener("submit", async (event) => {
+async function requestEmailLink(event) {
   event.preventDefault();
   const button = event.submitter;
+  const { emailAction } = event.currentTarget.dataset;
+  const email = event.currentTarget.querySelector('input[type="email"]').value;
   button.disabled = true;
   $("login-message").textContent = "Requesting a link…";
   try {
     const verifier = urlToken(crypto.getRandomValues(new Uint8Array(32)));
     const challenge = urlToken(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
-    store(verifierKey, { value: verifier, until: Date.now() + 30 * 60 * 1000 });
+    store(verifierKey, { value: verifier, until: Date.now() + 30 * 60 * 1000, action: emailAction });
     if (!stored(verifierKey)) throw new Error("Allow browser storage to use email sign-in.");
-    await request("login", { email: $("email").value, redirect, challenge }, null);
+    await request(emailAction, { email, redirect, challenge }, null);
     if (standalone()) $("link-help").open = true;
     $("login-message").textContent = "If your address is approved, open the latest sign-in link in your email. It may take a minute or two to arrive.";
   } catch (error) {
     $("login-message").textContent = error.message;
   } finally { button.disabled = false; }
+}
+
+for (const form of document.querySelectorAll("[data-email-action]")) form.addEventListener("submit", requestEmailLink);
+
+$("owner-login-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const button = event.submitter;
+  const username = $("username").value;
+  const password = $("password").value;
+  $("password").value = "";
+  button.disabled = true;
+  $("login-message").textContent = "Signing in…";
+  const active = generation;
+  try {
+    const next = await request("owner_password_login", { username, password }, null);
+    if (generation !== active) return;
+    saveSession(next);
+    await load();
+  } catch (error) {
+    if (generation === active) $("login-message").textContent = error.message;
+  } finally { button.disabled = false; }
 });
+
+$("owner-setup-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const active = generation;
+  if (!ownerSetup || Date.now() > ownerSetup.expires) {
+    closeOwnerSetup();
+    $("login-message").textContent = "Request a new owner setup link.";
+    return;
+  }
+  const password = $("new-password").value;
+  if (password !== $("confirm-password").value || [...password].length < 12 || new TextEncoder().encode(password).length > 72) {
+    $("login-message").textContent = "Enter matching passwords with at least 12 characters and at most 72 UTF-8 bytes.";
+    return;
+  }
+  const button = event.submitter;
+  button.disabled = true;
+  $("login-message").textContent = "Saving your password…";
+  const { code, verifier } = ownerSetup;
+  try {
+    const result = await request("owner_password_setup", { code, verifier, password }, null);
+    store(verifierKey, null);
+    if (generation !== active) return;
+    clear("Password saved. Sign in with your owner username and new password.");
+    $("username").value = result.username;
+    $("password").focus();
+  } catch (error) {
+    if (generation !== active) return;
+    if ([401, 403, 422].includes(error.status)) {
+      store(verifierKey, null);
+      closeOwnerSetup();
+    }
+    $("login-message").textContent = error.message;
+  } finally { button.disabled = false; }
+});
+
+$("cancel-owner-setup").onclick = () => {
+  store(verifierKey, null);
+  closeOwnerSetup();
+  $("login-message").textContent = "";
+};
 $("callback-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   event.submitter.disabled = true;
@@ -877,7 +963,7 @@ $("detail-body").addEventListener("submit", (event) => {
   }
 });
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && (publicMode || session || viewToken) && Date.now() - lastCheck > 120000) load();
+  if (!document.hidden && !ownerSetup && (publicMode || session || viewToken) && Date.now() - lastCheck > 120000) load();
 });
 addEventListener("storage", (event) => {
   if (event.key !== storageKey || event.newValue) return;

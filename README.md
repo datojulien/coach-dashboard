@@ -30,7 +30,7 @@ Use a new revert commit to roll back the frontend release. If the new release in
 
 Open the main URL to read workouts and coach feedback without an account. To receive notifications, choose **Enable workout alerts**. On iPhone, use **Share → Add to Home Screen** with **Open as Web App** enabled, then open the icon to opt in.
 
-Open `/#account` and sign in with the approved owner email to manage the portal and edit reviews. If Mail sends the sign-in link to a separate browser, use **Copy sign-in link** there and finish signing in where you requested it.
+Open `/#account` and sign in with the owner username and password to manage the portal and edit reviews. **Set up or reset the owner password** uses the verified owner email for recovery. If Mail opens that link in a separate browser, copy it there and paste it where you requested it. Approved coaches use **Coach email sign-in**.
 
 Tracker includes the months in the synced workout history and keeps the current month available. It groups workouts Monday through Sunday in Malaysia time. Tap a lime tile to show that day’s workouts or select **Show full month** to clear the day filter. The WhatsApp summary uses the selected month or day and category. A week that crosses months appears in both with the relevant days.
 
